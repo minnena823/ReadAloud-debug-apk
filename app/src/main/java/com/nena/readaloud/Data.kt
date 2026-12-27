@@ -19,7 +19,8 @@ data class Book(
     var folderId: String?, var favorite: Boolean, var chapter: Int, var para: Int, val added: Long,
     var author: String = "", var cp: String = "", var words: Long = -1, var chCount: Int = 0,
     var modified: Long = added, var tags: MutableList<String> = ArrayList(),
-    var extra: LinkedHashMap<String, String> = LinkedHashMap()
+    var extra: LinkedHashMap<String, String> = LinkedHashMap(),
+    var sent: Int = 0
 )
 
 data class Bookmark(
@@ -87,7 +88,8 @@ object Store {
                         j.optBoolean("favorite"), j.optInt("chapter"), j.optInt("para"), j.optLong("added"),
                         author = j.optString("author"), cp = j.optString("cp"),
                         words = j.optLong("words", -1), chCount = j.optInt("chCount"),
-                        modified = j.optLong("modified", j.optLong("added")), tags = tags, extra = extra
+                        modified = j.optLong("modified", j.optLong("added")), tags = tags, extra = extra,
+                        sent = j.optInt("sent")
                     )
                 )
             }
@@ -123,7 +125,7 @@ object Store {
                 ba.put(
                     JSONObject().put("id", b.id).put("title", b.title).put("file", b.file).put("type", b.type)
                         .put("folderId", b.folderId ?: JSONObject.NULL).put("favorite", b.favorite)
-                        .put("chapter", b.chapter).put("para", b.para).put("added", b.added)
+                        .put("chapter", b.chapter).put("para", b.para).put("sent", b.sent).put("added", b.added)
                         .put("author", b.author).put("cp", b.cp).put("words", b.words).put("chCount", b.chCount)
                         .put("modified", b.modified).put("tags", JSONArray(b.tags))
                         .put("extra", JSONObject().also { eo -> for ((k, v) in b.extra) eo.put(k, v) })
@@ -182,6 +184,15 @@ object Prefs {
     var lang: Int
         get() = sp.getInt("lang", 0)
         set(v) { sp.edit().putInt("lang", v).apply() }
+    var mirror: String
+        get() = sp.getString("mirror", Voices.DEFAULT_MIRROR) ?: Voices.DEFAULT_MIRROR
+        set(v) { sp.edit().putString("mirror", v).apply() }
+
+    fun voice(k: String): String = sp.getString("voice_$k", "") ?: ""
+    fun setVoice(k: String, id: String) { sp.edit().putString("voice_$k", id).apply() }
+    fun sid(k: String): Int = sp.getInt("sid_$k", 0)
+    fun setSid(k: String, v: Int) { sp.edit().putInt("sid_$k", v).apply() }
+
     var view: Int
         get() = sp.getInt("view", 0)
         set(v) { sp.edit().putInt("view", v).apply() }

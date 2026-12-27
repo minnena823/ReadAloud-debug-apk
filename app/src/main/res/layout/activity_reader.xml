@@ -40,7 +40,7 @@
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="上一段"
+            android:contentDescription="上一句"
             android:src="@android:drawable/ic_media_rew" />
 
         <ImageButton
@@ -56,7 +56,7 @@
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="下一段"
+            android:contentDescription="下一句"
             android:src="@android:drawable/ic_media_ff" />
 
         <ImageButton

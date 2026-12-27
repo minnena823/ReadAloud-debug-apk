@@ -21,6 +21,10 @@
         android:title="按作者 / CP / 标签筛选"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_voice"
+        android:title="语音库(离线音源)"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_me"
         android:title="我的收听"
         app:showAsAction="never" />

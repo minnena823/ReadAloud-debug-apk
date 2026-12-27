@@ -387,6 +387,7 @@ class MainActivity : AppCompatActivity() {
             }
             R.id.action_filter -> filterDialog()
             R.id.action_me -> statsDialog()
+            R.id.action_voice -> startActivity(Intent(this, VoiceActivity::class.java))
             R.id.action_import -> pickFiles.launch(arrayOf("*/*"))
             R.id.action_scan -> {
                 Toast.makeText(this, "请选择要扫描的文件夹(例如 Download 或 Documents)", Toast.LENGTH_LONG).show()

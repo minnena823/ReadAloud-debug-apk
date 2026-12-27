@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -24,6 +25,8 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class SpeakService : Service(), TextToSpeech.OnInitListener {
 
@@ -48,6 +51,11 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         val service: SpeakService get() = this@SpeakService
     }
 
+    private class Item(
+        val ch: Int, val p: Int, val s: Int, val len: Int,
+        val pcm: FloatArray?, val sr: Int, val end: Boolean
+    )
+
     private val binder = LocalBinder()
     private val handler = Handler(Looper.getMainLooper())
     var listener: Listener? = null
@@ -55,19 +63,28 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     var content: BookContent? = null
     var chapter = 0
     var para = 0
+    var sent = 0
     var paras: List<String> = emptyList()
     var playing = false
         private set
     var engineName = ""
+    private var systemEngineName = ""
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingPlay = false
+    @Volatile
     private var gen = 0
     private var isFg = false
     private var wake: PowerManager.WakeLock? = null
     private var overlay: Overlay? = null
     private var focusReq: AudioFocusRequest? = null
     private var playStart = 0L
+    private var counter = 0
+    private var sherpa: SherpaVoice? = null
+    private var useSherpa = false
+    private var loadingVoice = false
+
+    val overlayShown: Boolean get() = overlay?.shown == true
 
     private fun flushListen() {
         if (playStart > 0L) {
@@ -75,8 +92,6 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             playStart = 0L
         }
     }
-
-    val overlayShown: Boolean get() = overlay?.shown == true
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { c ->
         if (c == AudioManager.AUDIOFOCUS_LOSS || c == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
@@ -88,7 +103,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
 
     override fun onUnbind(intent: Intent?): Boolean {
         listener = null
-        if (!playing && !overlayShown) stopAll()
+        if (!playing && !overlayShown && !loadingVoice) stopAll()
         return false
     }
 
@@ -107,14 +122,15 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         } catch (e: Exception) {
             false
         }
-        engineName = if (hasGoogle) "Google 语音合成" else "系统默认引擎"
+        systemEngineName = if (hasGoogle) "Google 语音合成" else "系统默认引擎"
+        engineName = systemEngineName
         tts = if (hasGoogle) TextToSpeech(applicationContext, this, google) else TextToSpeech(applicationContext, this)
     }
 
     override fun onInit(status: Int) {
         val t = tts ?: return
         if (status != TextToSpeech.SUCCESS) {
-            Toast.makeText(this, "语音引擎初始化失败,请检查系统「文字转语音」设置", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "系统语音引擎初始化失败(仍可使用离线音库)", Toast.LENGTH_LONG).show()
             return
         }
         t.setAudioAttributes(
@@ -143,8 +159,8 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         startFg()
         when (intent?.action) {
             A_TOGGLE -> if (playing) pause() else play()
-            A_NEXT -> stepPara(1)
-            A_PREV -> stepPara(-1)
+            A_NEXT -> stepSent(1)
+            A_PREV -> stepSent(-1)
             A_STOP -> stopAll()
         }
         return START_NOT_STICKY
@@ -181,12 +197,12 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .addAction(android.R.drawable.ic_media_previous, "上一段", act(A_PREV, 1))
+            .addAction(android.R.drawable.ic_media_previous, "上一句", act(A_PREV, 1))
             .addAction(
                 if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 if (playing) "暂停" else "播放", act(A_TOGGLE, 2)
             )
-            .addAction(android.R.drawable.ic_media_next, "下一段", act(A_NEXT, 3))
+            .addAction(android.R.drawable.ic_media_next, "下一句", act(A_NEXT, 3))
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", act(A_STOP, 4))
             .build()
     }
@@ -211,10 +227,11 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         if (old != null && old !== c) old.close()
         book = b
         content = c
-        loadChapter(ch.coerceIn(0, maxOf(0, c.count - 1)), p)
+        val s = if (ch == b.chapter && p == b.para) b.sent else 0
+        loadChapter(ch.coerceIn(0, maxOf(0, c.count - 1)), p, s)
     }
 
-    fun loadChapter(c: Int, p: Int) {
+    fun loadChapter(c: Int, p: Int, s: Int = 0) {
         val ct = content ?: return
         chapter = c
         paras = try {
@@ -223,6 +240,8 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             emptyList()
         }
         para = if (paras.isEmpty()) 0 else p.coerceIn(0, paras.size - 1)
+        val n = if (paras.isEmpty()) 1 else Sent.ranges(paras[para]).size
+        sent = s.coerceIn(0, maxOf(0, n - 1))
         applyLanguage()
         listener?.onChapter()
     }
@@ -233,7 +252,9 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         val loc = Prefs.locale() ?: detect()
         val r = t.setLanguage(loc)
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-            Toast.makeText(this, "缺少「" + loc.displayName + "」语音包,请到系统「文字转语音」设置中下载", Toast.LENGTH_LONG).show()
+            if (pickVoice() == null) {
+                Toast.makeText(this, "缺少「" + loc.displayName + "」系统语音包,可在「语音库」里下载离线音库", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -260,18 +281,81 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun langKey(): String {
+        val loc = Prefs.locale() ?: detect()
+        return when (loc.language) {
+            "zh" -> "zh"
+            "ja" -> "ja"
+            "en" -> "en"
+            else -> ""
+        }
+    }
+
+    private fun pickVoice(): VoiceModel? {
+        val k = langKey()
+        if (k.isEmpty()) return null
+        val id = Prefs.voice(k)
+        if (id.isEmpty()) return null
+        val m = Voices.find(id) ?: return null
+        return if (Voices.installed(this, m)) m else null
+    }
+
+    private fun loadVoice(m: VoiceModel) {
+        if (loadingVoice) return
+        loadingVoice = true
+        Toast.makeText(this, "正在加载离线音库「" + m.name + "」,首次可能需要几秒…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var v: SherpaVoice? = null
+            var err = ""
+            try {
+                v = Voices.load(applicationContext, m)
+            } catch (e: Throwable) {
+                err = e.message ?: e.javaClass.simpleName
+            }
+            handler.post {
+                loadingVoice = false
+                if (instance == null) {
+                    v?.release()
+                } else if (v != null) {
+                    gen++
+                    val old = sherpa
+                    sherpa = v
+                    old?.release()
+                    play()
+                } else {
+                    Toast.makeText(this, "离线音库加载失败:$err,已改用系统语音", Toast.LENGTH_LONG).show()
+                    val k = langKey()
+                    if (k.isNotEmpty()) Prefs.setVoice(k, "")
+                    play()
+                }
+            }
+        }.start()
+    }
+
     fun play() {
-        if (content == null) return
-        if (!ttsReady) {
-            pendingPlay = true
-            return
+        if (content == null || loadingVoice) return
+        val m = pickVoice()
+        if (m != null) {
+            if (sherpa?.id != m.id) {
+                loadVoice(m)
+                return
+            }
+            useSherpa = true
+            engineName = "离线音库:" + m.name
+        } else {
+            if (!ttsReady) {
+                pendingPlay = true
+                return
+            }
+            useSherpa = false
+            engineName = systemEngineName
         }
         playing = true
         if (playStart == 0L) playStart = SystemClock.elapsedRealtime()
         Store.touchDay()
         requestFocus()
         if (wake?.isHeld != true) wake?.acquire(6 * 3600 * 1000L)
-        speakCurrent()
+        startSpeaking()
         refreshUi()
     }
 
@@ -297,82 +381,258 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         flushListen()
         playing = false
         gen++
+        tts?.stop()
         abandonFocus()
         if (wake?.isHeld == true) wake?.release()
         para = maxOf(0, paras.size - 1)
+        sent = 0
         saveProgress()
         Toast.makeText(this, "已读完", Toast.LENGTH_SHORT).show()
         refreshUi()
     }
 
-    private fun speakCurrent() {
-        if (!playing) return
-        val c = content ?: return
+    private fun settle(): Boolean {
+        val c = content ?: return false
         var guard = 0
         while (true) {
-            while (para < paras.size && !paras[para].any { it.isLetterOrDigit() }) para++
-            if (para < paras.size) break
-            if (chapter + 1 >= c.count || guard++ > 3000) {
-                finishBook()
-                return
+            while (para < paras.size) {
+                val s = paras[para]
+                val rs = Sent.ranges(s)
+                if (sent >= rs.size) {
+                    para++
+                    sent = 0
+                    continue
+                }
+                if (Sent.speakable(Sent.text(s, rs[sent]))) return true
+                sent++
             }
-            loadChapter(chapter + 1, 0)
+            if (chapter + 1 >= c.count || guard++ > 3000) return false
+            loadChapter(chapter + 1, 0, 0)
         }
+    }
+
+    private fun startSpeaking() {
+        if (!playing) return
+        if (!settle()) {
+            finishBook()
+            return
+        }
+        if (useSherpa) startSherpa() else speakSystem()
+    }
+
+    private fun speakSystem() {
         val t = tts ?: return
-        val pieces = split(paras[para])
+        val p = paras[para]
+        val text = Sent.text(p, Sent.ranges(p)[sent]).trim()
+        val max = minOf(TextToSpeech.getMaxSpeechInputLength(), 3000)
         gen++
         val g = gen
         t.setSpeechRate(Prefs.rate)
         t.setPitch(Prefs.pitch)
-        for ((i, pc) in pieces.withIndex()) {
-            val last = if (i == pieces.lastIndex) 1 else 0
-            t.speak(pc, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "$g:$para:$last")
+        var i = 0
+        var first = true
+        while (i < text.length) {
+            val end = minOf(text.length, i + max)
+            val last = if (end >= text.length) 1 else 0
+            t.speak(
+                text.substring(i, end), if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+                null, "$g:$para:$sent:$last"
+            )
+            first = false
+            i = end
         }
         listener?.onPosition()
         updateNotif()
         overlay?.refresh()
     }
 
-    private fun split(s: String): List<String> {
-        val max = minOf(TextToSpeech.getMaxSpeechInputLength(), 3000)
-        if (s.length <= max) return listOf(s)
-        val out = ArrayList<String>()
-        val sb = StringBuilder()
-        for (ch in s) {
-            sb.append(ch)
-            if ((sb.length >= max - 200 && "。！？!?；;.…".indexOf(ch) >= 0) || sb.length >= max) {
-                out.add(sb.toString())
-                sb.setLength(0)
-            }
+    private fun done(id: String?) {
+        if (!playing || useSherpa || id == null) return
+        val parts = id.split(':')
+        if (parts.size < 4 || parts[0].toIntOrNull() != gen) return
+        if (parts[3] != "1") return
+        val p = paras.getOrNull(para)
+        if (p != null) {
+            val rs = Sent.ranges(p)
+            if (sent < rs.size) Store.stats.readChars += Sent.text(p, rs[sent]).count { !it.isWhitespace() }
         }
-        if (sb.isNotEmpty()) out.add(sb.toString())
-        return out
+        sent++
+        if (++counter % 10 == 0) saveProgress()
+        startSpeaking()
     }
 
-    private fun done(id: String?) {
-        if (!playing || id == null) return
-        val parts = id.split(':')
-        if (parts.size < 3 || parts[0].toIntOrNull() != gen) return
-        if (parts[2] != "1") return
-        paras.getOrNull(para)?.let { p -> Store.stats.readChars += p.count { !it.isWhitespace() } }
-        para++
-        if (para % 8 == 0) saveProgress()
-        speakCurrent()
+    private fun startSherpa() {
+        val voice = sherpa ?: return
+        val c = content ?: return
+        gen++
+        val g = gen
+        val key = langKey()
+        val sid = Prefs.sid(key)
+        val speed = Prefs.rate
+        val q = LinkedBlockingQueue<Item>(2)
+        val ch0 = chapter
+        val p0 = para
+        val s0 = sent
+
+        fun put(it: Item) {
+            while (gen == g && !q.offer(it, 200, TimeUnit.MILLISECONDS)) {
+            }
+        }
+
+        Thread {
+            try {
+                var curCh = ch0
+                var ps = c.paragraphs(curCh)
+                var p = p0
+                var s = s0
+                while (gen == g) {
+                    if (p >= ps.size) {
+                        if (curCh + 1 >= c.count) break
+                        curCh++
+                        ps = c.paragraphs(curCh)
+                        p = 0
+                        s = 0
+                        continue
+                    }
+                    val txt = ps[p]
+                    val rs = Sent.ranges(txt)
+                    if (s >= rs.size) {
+                        p++
+                        s = 0
+                        continue
+                    }
+                    val st = Sent.text(txt, rs[s]).trim()
+                    if (Sent.speakable(st)) {
+                        val r = voice.generate(st, sid, speed)
+                        put(Item(curCh, p, s, st.count { !it.isWhitespace() }, r.first, r.second, false))
+                    }
+                    s++
+                }
+                put(Item(0, 0, 0, 0, null, 0, true))
+            } catch (e: Throwable) {
+                if (gen == g) {
+                    handler.post {
+                        if (gen == g) {
+                            Toast.makeText(this, "离线朗读出错:" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                            pause()
+                        }
+                    }
+                }
+            }
+        }.start()
+
+        Thread {
+            var track: AudioTrack? = null
+            var trackSr = 0
+            try {
+                while (gen == g) {
+                    val it = q.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                    if (it.end) {
+                        handler.post { if (gen == g) finishBook() }
+                        break
+                    }
+                    val pcm = it.pcm ?: continue
+                    handler.post { if (gen == g) onSherpaPosition(it) }
+                    if (track == null || trackSr != it.sr) {
+                        track?.release()
+                        val nt = Pcm.track(it.sr)
+                        track = nt
+                        trackSr = it.sr
+                        nt.play()
+                    }
+                    val tk = track ?: continue
+                    var off = 0
+                    while (gen == g && off < pcm.size) {
+                        val n = minOf(4096, pcm.size - off)
+                        val w = tk.write(pcm, off, n, AudioTrack.WRITE_BLOCKING)
+                        if (w <= 0) break
+                        off += w
+                    }
+                    if (gen == g) {
+                        handler.post { if (gen == g) Store.stats.readChars += it.len }
+                    }
+                }
+            } catch (e: Throwable) {
+            } finally {
+                try {
+                    track?.pause()
+                    track?.flush()
+                    track?.release()
+                } catch (e: Throwable) {
+                }
+            }
+        }.start()
+    }
+
+    private fun onSherpaPosition(it: Item) {
+        if (it.ch != chapter) loadChapter(it.ch, it.p, it.s) else {
+            para = it.p
+            sent = it.s
+        }
+        if (++counter % 10 == 0) saveProgress()
+        listener?.onPosition()
+        updateNotif()
+        overlay?.refresh()
     }
 
     private fun afterMove() {
-        if (playing) speakCurrent() else {
+        if (playing) startSpeaking() else {
             listener?.onPosition()
             updateNotif()
             overlay?.refresh()
         }
     }
 
-    fun seek(p: Int) {
+    fun seek(p: Int, s: Int = 0) {
         if (p in paras.indices) {
             para = p
+            sent = s.coerceAtLeast(0)
             afterMove()
         }
+    }
+
+    private fun lastSent(p: Int): Int =
+        if (p in paras.indices) Sent.ranges(paras[p]).size - 1 else 0
+
+    fun stepSent(d: Int) {
+        val c = content ?: return
+        if (d > 0) {
+            sent++
+            val wasPlaying = playing
+            if (!settle()) {
+                para = maxOf(0, paras.size - 1)
+                sent = maxOf(0, lastSent(para))
+            }
+            if (!wasPlaying) {
+                listener?.onPosition()
+                updateNotif()
+                overlay?.refresh()
+                return
+            }
+        } else {
+            var guard = 0
+            do {
+                sent--
+                if (sent < 0) {
+                    para--
+                    if (para < 0) {
+                        if (chapter > 0) {
+                            loadChapter(chapter - 1, Int.MAX_VALUE, 0)
+                            para = maxOf(0, paras.size - 1)
+                        } else {
+                            para = 0
+                        }
+                    }
+                    sent = maxOf(0, lastSent(para))
+                    if (chapter == 0 && para == 0 && sent == 0) break
+                }
+                val ok = para in paras.indices && Sent.speakable(
+                    Sent.text(paras[para], Sent.ranges(paras[para]).getOrElse(sent) { 0 until 0 })
+                )
+                if (ok) break
+            } while (guard++ < 200)
+        }
+        afterMove()
     }
 
     fun stepPara(d: Int) {
@@ -385,6 +645,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         } else {
             para = np
         }
+        sent = 0
         afterMove()
     }
 
@@ -401,12 +662,20 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     }
 
     fun applyParams() {
-        if (playing) speakCurrent()
+        if (playing) startSpeaking()
+    }
+
+    fun voiceChanged() {
+        if (playing) {
+            pause()
+            play()
+        }
     }
 
     fun rememberPosition(p: Int) {
-        if (!playing && p in paras.indices) {
+        if (!playing && p in paras.indices && p != para) {
             para = p
+            sent = 0
             saveProgress()
         }
     }
@@ -415,6 +684,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         val b = book ?: return
         b.chapter = chapter
         b.para = para
+        b.sent = sent
         b.modified = System.currentTimeMillis()
         Store.save()
     }
@@ -470,11 +740,15 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         instance = null
         flushListen()
+        gen++
         saveProgress()
         overlay?.hide()
         tts?.stop()
         tts?.shutdown()
         content?.close()
+        val v = sherpa
+        sherpa = null
+        if (v != null) Thread { v.release() }.start()
         if (wake?.isHeld == true) wake?.release()
         super.onDestroy()
     }

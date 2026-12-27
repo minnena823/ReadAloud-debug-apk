@@ -1,0 +1,223 @@
+package com.nena.readaloud
+
+import android.content.Context
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+class Speaker(val sid: Int, val name: String, val lang: String)
+
+class VoiceModel(
+    val id: String, val name: String, val type: String, val langs: List<String>,
+    val size: String, val desc: String, val speakers: List<Speaker> = emptyList()
+)
+
+class SherpaVoice(val id: String, private val tts: OfflineTts) {
+    private val lock = ReentrantLock()
+
+    fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
+        val a = tts.generate(text = text, sid = sid, speed = speed)
+        Pair(a.samples, a.sampleRate)
+    }
+
+    fun release() {
+        lock.withLock {
+            try {
+                tts.release()
+            } catch (e: Throwable) {
+            }
+        }
+    }
+}
+
+object Voices {
+    const val DEFAULT_MIRROR = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
+
+    private val kokoroSpeakers = listOf(
+        Speaker(47, "晓晓 zf_xiaoxiao(女)", "zh"), Speaker(45, "晓贝 zf_xiaobei(女)", "zh"),
+        Speaker(46, "晓妮 zf_xiaoni(女)", "zh"), Speaker(48, "晓伊 zf_xiaoyi(女)", "zh"),
+        Speaker(50, "云希 zm_yunxi(男)", "zh"), Speaker(49, "云健 zm_yunjian(男)", "zh"),
+        Speaker(51, "云夏 zm_yunxia(男)", "zh"), Speaker(52, "云扬 zm_yunyang(男)", "zh"),
+        Speaker(37, "jf_alpha(女)", "ja"), Speaker(38, "jf_gongitsune(女)", "ja"),
+        Speaker(39, "jf_nezumi(女)", "ja"), Speaker(40, "jf_tebukuro(女)", "ja"),
+        Speaker(41, "jm_kumo(男)", "ja"),
+        Speaker(3, "af_heart(女)", "en"), Speaker(2, "af_bella(女)", "en"), Speaker(6, "af_nicole(女)", "en"),
+        Speaker(9, "af_sarah(女)", "en"), Speaker(11, "am_adam(男)", "en"), Speaker(16, "am_michael(男)", "en"),
+        Speaker(21, "bf_emma(英式女)", "en"), Speaker(26, "bm_george(英式男)", "en")
+    )
+
+    val list = listOf(
+        VoiceModel(
+            "kokoro-multi-lang-v1_0", "Kokoro 多语种 v1.0", "kokoro", listOf("zh", "en", "ja"), "约 330MB 以上",
+            "中文和英文效果最好,有 8 个中文声音。日语声音为实验性,假名朗读尚可,汉字读音可能不准。",
+            kokoroSpeakers
+        ),
+        VoiceModel(
+            "vits-melo-tts-zh_en", "MeloTTS 中英", "vits", listOf("zh", "en"), "约 163MB",
+            "单一声音,中英混读自然,体积适中。"
+        ),
+        VoiceModel(
+            "vits-piper-zh_CN-chaowen-medium", "Piper 中文 chaowen", "vits", listOf("zh"), "约 60-80MB",
+            "轻量中文声音,速度快。"
+        ),
+        VoiceModel(
+            "vits-piper-zh_CN-xiao_ya-medium", "Piper 中文 xiao_ya", "vits", listOf("zh"), "约 60-80MB",
+            "轻量中文女声。"
+        ),
+        VoiceModel(
+            "vits-piper-en_US-amy-low", "Piper 英文 amy", "vits", listOf("en"), "约 60MB",
+            "轻量英文女声。"
+        ),
+        VoiceModel(
+            "vits-piper-en_US-ryan-high", "Piper 英文 ryan(高音质)", "vits", listOf("en"), "约 120MB",
+            "英文男声,音质较高。"
+        )
+    )
+
+    fun find(id: String): VoiceModel? = list.firstOrNull { it.id == id }
+
+    fun dir(ctx: Context, m: VoiceModel): File = File(File(ctx.filesDir, "voices"), m.id)
+
+    fun installed(ctx: Context, m: VoiceModel): Boolean = File(dir(ctx, m), ".ok").exists()
+
+    fun delete(ctx: Context, m: VoiceModel) {
+        dir(ctx, m).deleteRecursively()
+        for (k in listOf("zh", "ja", "en")) if (Prefs.voice(k) == m.id) Prefs.setVoice(k, "")
+    }
+
+    fun defaultSid(m: VoiceModel, key: String): Int =
+        m.speakers.firstOrNull { it.lang == key }?.sid ?: 0
+
+    @Volatile
+    var busyId: String = ""
+
+    private class Counting(i: InputStream, val onBytes: (Long) -> Unit) : FilterInputStream(i) {
+        var n = 0L
+        override fun read(): Int {
+            val r = super.read()
+            if (r >= 0) {
+                n++
+                onBytes(n)
+            }
+            return r
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val r = super.read(b, off, len)
+            if (r > 0) {
+                n += r
+                onBytes(n)
+            }
+            return r
+        }
+    }
+
+    fun download(ctx: Context, m: VoiceModel, progress: (Long, Long) -> Unit) {
+        var url = Prefs.mirror.trim().ifEmpty { DEFAULT_MIRROR }
+        if (!url.endsWith("/")) url += "/"
+        var u = URL(url + m.id + ".tar.bz2")
+        var conn: HttpURLConnection
+        var hops = 0
+        while (true) {
+            conn = u.openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000
+            conn.readTimeout = 30000
+            conn.instanceFollowRedirects = false
+            val code = conn.responseCode
+            if (code in 300..399 && hops++ < 6) {
+                val loc = conn.getHeaderField("Location") ?: throw IllegalStateException("重定向失败")
+                u = URL(u, loc)
+                conn.disconnect()
+                continue
+            }
+            if (code != 200) throw IllegalStateException("下载失败 HTTP $code")
+            break
+        }
+        val total = conn.contentLengthLong
+        conn.inputStream.use { extract(ctx, m, it, total, progress) }
+    }
+
+    fun extract(ctx: Context, m: VoiceModel, input: InputStream, total: Long, progress: (Long, Long) -> Unit) {
+        val root = File(ctx.filesDir, "voices")
+        root.mkdirs()
+        val tmp = File(root, m.id + ".part")
+        tmp.deleteRecursively()
+        tmp.mkdirs()
+        val tmpPath = tmp.canonicalPath
+        val counting = Counting(input) { progress(it, total) }
+        var files = 0
+        TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(counting, 1 shl 16))).use { tar ->
+            while (true) {
+                val e = tar.nextTarEntry ?: break
+                var name = e.name.replace('\\', '/').removePrefix("./")
+                val slash = name.indexOf('/')
+                if (slash < 0) continue
+                name = name.substring(slash + 1)
+                if (name.isEmpty()) continue
+                val out = File(tmp, name)
+                if (!out.canonicalPath.startsWith(tmpPath)) continue
+                if (e.isDirectory) {
+                    out.mkdirs()
+                } else if (e.isFile) {
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { o -> tar.copyTo(o, 1 shl 16) }
+                    files++
+                }
+            }
+        }
+        if (files == 0) {
+            tmp.deleteRecursively()
+            throw IllegalStateException("压缩包里没有文件,请确认是 sherpa-onnx 的 tar.bz2 模型包")
+        }
+        val target = dir(ctx, m)
+        target.deleteRecursively()
+        if (!tmp.renameTo(target)) throw IllegalStateException("保存失败")
+        File(target, ".ok").writeText("1")
+    }
+
+    fun load(ctx: Context, m: VoiceModel): SherpaVoice {
+        val d = dir(ctx, m)
+        fun path(n: String) = File(d, n).absolutePath
+        val onnx = d.listFiles { x -> x.isFile && x.name.endsWith(".onnx") }?.firstOrNull()?.absolutePath
+            ?: throw IllegalStateException("找不到 .onnx 模型文件")
+        val tokens = path("tokens.txt")
+        val espeak = File(d, "espeak-ng-data").takeIf { it.isDirectory }?.absolutePath ?: ""
+        val dict = File(d, "dict").takeIf { it.isDirectory }?.absolutePath ?: ""
+        val lex = (d.listFiles { x -> x.isFile && x.name.startsWith("lexicon") && x.name.endsWith(".txt") }
+            ?.sortedBy { it.name } ?: emptyList()).joinToString(",") { it.absolutePath }
+        val fsts = (d.listFiles { x ->
+            x.isFile && x.name.endsWith(".fst") &&
+                (x.name.contains("date") || x.name.contains("number") || x.name.contains("phone"))
+        }?.sortedBy { it.name } ?: emptyList()).joinToString(",") { it.absolutePath }
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val model = if (m.type == "kokoro") {
+            OfflineTtsModelConfig(
+                kokoro = OfflineTtsKokoroModelConfig(
+                    model = onnx, voices = path("voices.bin"), tokens = tokens, dataDir = espeak, lexicon = lex
+                ),
+                numThreads = threads, debug = false, provider = "cpu"
+            )
+        } else {
+            OfflineTtsModelConfig(
+                vits = OfflineTtsVitsModelConfig(
+                    model = onnx, lexicon = lex, tokens = tokens, dataDir = espeak, dictDir = dict
+                ),
+                numThreads = threads, debug = false, provider = "cpu"
+            )
+        }
+        val cfg = OfflineTtsConfig(model = model, ruleFsts = fsts)
+        return SherpaVoice(m.id, OfflineTts(config = cfg))
+    }
+}

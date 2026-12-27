@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Menu
@@ -46,6 +47,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private var attached = false
     private var bound = false
     private var jumpCh = -1
+    private var lastScrolled = -1
     private var jumpPara = -1
     private lateinit var list: RecyclerView
     private lateinit var playBtn: ImageButton
@@ -64,23 +66,30 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         }
     }
 
-    class VH(val tv: TextView) : RecyclerView.ViewHolder(tv)
+    class VH(val tv: TextView) : RecyclerView.ViewHolder(tv) {
+        var tx = 0f
+        var ty = 0f
+    }
 
     inner class ParaAdapter : RecyclerView.Adapter<VH>() {
         var data: List<String> = emptyList()
         var current = -1
+        var curSent = 0
 
-        fun submit(d: List<String>, cur: Int) {
+        fun submit(d: List<String>, cur: Int, s: Int) {
             data = d
             current = cur
+            curSent = s
             notifyDataSetChanged()
         }
 
-        fun markCurrent(c: Int) {
+        fun markCurrent(c: Int, s: Int) {
             val old = current
             current = c
+            curSent = s
             if (old in data.indices) notifyItemChanged(old)
-            if (c in data.indices) notifyItemChanged(c)
+            if (c in data.indices && c != old) notifyItemChanged(c)
+            if (c == old && c in data.indices) notifyItemChanged(c)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -88,7 +97,13 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             tv.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             tv.setPadding(dp(16), dp(8), dp(16), dp(8))
             tv.setLineSpacing(0f, 1.35f)
-            return VH(tv)
+            val vh = VH(tv)
+            tv.setOnTouchListener { _, e ->
+                vh.tx = e.x
+                vh.ty = e.y
+                false
+            }
+            return vh
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
@@ -96,11 +111,29 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             val tv = holder.tv
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.font.toFloat())
             tv.setTextColor(th.fg)
-            tv.setBackgroundColor(if (position == current) th.hl else 0)
-            tv.text = data[position]
+            tv.setBackgroundColor(0)
+            val txt = data[position]
+            if (position == current) {
+                val sp = SpannableString(txt)
+                val rs = Sent.ranges(txt)
+                val r = rs.getOrNull(curSent.coerceIn(0, rs.size - 1))
+                if (r != null && !r.isEmpty()) {
+                    sp.setSpan(BackgroundColorSpan(th.hl), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                tv.text = sp
+            } else {
+                tv.text = txt
+            }
             tv.setOnClickListener {
                 val p = holder.bindingAdapterPosition
-                if (p >= 0) svc?.seek(p)
+                if (p >= 0) {
+                    val off = try {
+                        tv.getOffsetForPosition(holder.tx, holder.ty)
+                    } catch (e: Exception) {
+                        0
+                    }
+                    svc?.seek(p, Sent.indexAt(data[p], off))
+                }
             }
         }
 
@@ -131,8 +164,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         playBtn.setOnClickListener { onPlay() }
         findViewById<View>(R.id.bPrevCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter - 1) } }
         findViewById<View>(R.id.bNextCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter + 1) } }
-        findViewById<View>(R.id.bPrevP).setOnClickListener { svc?.stepPara(-1) }
-        findViewById<View>(R.id.bNextP).setOnClickListener { svc?.stepPara(1) }
+        findViewById<View>(R.id.bPrevP).setOnClickListener { svc?.stepSent(-1) }
+        findViewById<View>(R.id.bNextP).setOnClickListener { svc?.stepSent(1) }
         applyTheme()
         bound = bindService(Intent(this, SpeakService::class.java), conn, BIND_AUTO_CREATE)
         Thread {
@@ -175,16 +208,20 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     override fun onChapter() {
         val s = svc ?: return
         val c = s.content ?: return
-        adapter.submit(s.paras, s.para)
+        adapter.submit(s.paras, s.para, s.sent)
         toolbar.subtitle = c.titles.getOrNull(s.chapter) ?: ""
+        lastScrolled = s.para
         scrollTo(s.para)
         if (s.paras.isEmpty()) Toast.makeText(this, "本章没有文字内容", Toast.LENGTH_SHORT).show()
     }
 
     override fun onPosition() {
         val s = svc ?: return
-        adapter.markCurrent(s.para)
-        scrollTo(s.para)
+        adapter.markCurrent(s.para, s.sent)
+        if (s.para != lastScrolled) {
+            lastScrolled = s.para
+            scrollTo(s.para)
+        }
     }
 
     override fun onState() {
@@ -459,6 +496,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         box.addView(sp2)
 
         lab("朗读引擎:" + (s?.engineName ?: ""))
+        val vb = Button(this)
+        vb.text = "语音库(离线音源下载与选择)"
+        vb.setOnClickListener { startActivity(Intent(this, VoiceActivity::class.java)) }
+        box.addView(vb)
         val btn = Button(this)
         btn.text = "打开系统「文字转语音」设置(切换引擎/下载语音包)"
         btn.setOnClickListener {
@@ -479,8 +520,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         super.onPause()
         val s = svc
         if (s != null && attached && !s.playing) {
-            val first = (list.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
-            if (first >= 0) s.rememberPosition(first)
+            val lm = list.layoutManager as LinearLayoutManager
+            val first = lm.findFirstVisibleItemPosition()
+            val last = lm.findLastVisibleItemPosition()
+            if (first >= 0 && s.para !in first..last) s.rememberPosition(first)
         }
     }
 
