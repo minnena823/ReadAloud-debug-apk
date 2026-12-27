@@ -1,0 +1,761 @@
+package com.nena.readaloud
+
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SearchView
+import androidx.appcompat.widget.Toolbar
+import androidx.documentfile.provider.DocumentFile
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.tabs.TabLayout
+import java.text.Collator
+import java.util.Collections
+import java.util.Locale
+import java.util.UUID
+
+class MainActivity : AppCompatActivity() {
+
+    sealed class Row {
+        object Up : Row()
+        class F(val folder: Folder, val count: Int) : Row()
+        class B(val book: Book) : Row()
+        class M(val mark: Bookmark, val book: Book?) : Row()
+    }
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val icon: TextView? = v.findViewById(R.id.icon)
+        val title: TextView = v.findViewById(R.id.title)
+        val sub: TextView = v.findViewById(R.id.sub)
+        val star: TextView = v.findViewById(R.id.star)
+        val more: TextView = v.findViewById(R.id.more)
+        val tile: TextView? = v.findViewById(R.id.tile)
+        val fmt: TextView? = v.findViewById(R.id.fmt)
+        val mosaic: View? = v.findViewById(R.id.mosaic)
+        val m: List<TextView?> = listOf(R.id.m0, R.id.m1, R.id.m2, R.id.m3).map { v.findViewById<TextView?>(it) }
+    }
+
+    private var tab = 0
+    private var cur: Folder? = null
+    private var query = ""
+    private var filterKind = 0
+    private var filterVal = ""
+    private var lastGrid: Boolean? = null
+    private var measuring = false
+    private val collator: Collator = Collator.getInstance(Locale.CHINA)
+    private val sortNames = arrayOf("手动(可拖动排序)", "导入时间", "修改时间", "拼音顺序(书名)", "作者名称", "CP名称")
+    private val rows = ArrayList<Row>()
+    private lateinit var list: RecyclerView
+    private lateinit var empty: TextView
+    private val adapter = RowAdapter()
+    private var dropRow: Row? = null
+    private var hlView: View? = null
+
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importUris(uris, false)
+    }
+    private val pickTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) scanTree(uri)
+    }
+
+    private fun gridMode(): Boolean = Prefs.view == 0 && tab != 2
+
+    private fun wanZi(n: Long): String = when {
+        n < 0 -> ""
+        n >= 10000 -> String.format(Locale.US, "%.1f万字", n / 10000.0)
+        else -> "${n}字"
+    }
+
+    private fun progressText(b: Book): String {
+        if (b.chapter == 0 && b.para == 0) return "未读"
+        if (b.chCount <= 0) return "读到第" + (b.chapter + 1) + "章"
+        val pct = ((b.chapter + 1) * 1000f / b.chCount).toInt() / 10f
+        return "已读" + String.format(Locale.US, "%.1f", minOf(pct, 100f)) + "%"
+    }
+
+    inner class RowAdapter : RecyclerView.Adapter<VH>() {
+        override fun getItemViewType(position: Int): Int = if (gridMode()) 1 else 0
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+            VH(
+                LayoutInflater.from(parent.context)
+                    .inflate(if (viewType == 1) R.layout.item_grid else R.layout.item_row, parent, false)
+            )
+
+        override fun getItemCount(): Int = rows.size
+
+        override fun onBindViewHolder(h: VH, position: Int) {
+            val r = rows[position]
+            val grid = getItemViewType(position) == 1
+            h.itemView.setBackgroundColor(Color.WHITE)
+            h.icon?.setTextColor(0xFF000000.toInt())
+            h.star.visibility = View.GONE
+            h.more.visibility = View.VISIBLE
+            h.more.setOnClickListener(null)
+            h.star.setOnClickListener(null)
+            h.mosaic?.visibility = View.GONE
+            h.tile?.visibility = View.VISIBLE
+            h.fmt?.text = ""
+            when (r) {
+                is Row.Up -> {
+                    h.icon?.text = "⬆"
+                    h.tile?.text = "⬆\n返回"
+                    h.title.text = "返回书架"
+                    h.sub.text = "把书拖到这里可移出文件夹"
+                    h.more.visibility = View.GONE
+                    h.itemView.setOnClickListener {
+                        cur = null
+                        rebuild()
+                    }
+                }
+                is Row.F -> {
+                    h.icon?.text = "📁"
+                    h.title.text = r.folder.name
+                    h.sub.text = "共${r.count}本"
+                    if (grid) {
+                        val bs = Store.books.filter { it.folderId == r.folder.id }.take(4)
+                        h.tile?.visibility = View.GONE
+                        h.mosaic?.visibility = View.VISIBLE
+                        for (i in 0 until 4) {
+                            val tv = h.m[i] ?: continue
+                            val bk = bs.getOrNull(i)
+                            tv.text = bk?.title ?: ""
+                            tv.visibility = if (bk != null) View.VISIBLE else View.INVISIBLE
+                        }
+                    }
+                    h.more.setOnClickListener { folderMenu(r.folder) }
+                    h.itemView.setOnClickListener {
+                        cur = r.folder
+                        rebuild()
+                    }
+                }
+                is Row.B -> {
+                    val b = r.book
+                    h.icon?.text = if (b.type == "epub") "📘" else "📄"
+                    h.tile?.text = b.title
+                    h.fmt?.text = "-" + b.type.uppercase() + "-"
+                    h.title.text = b.title
+                    val folder = Store.folders.firstOrNull { it.id == b.folderId }
+                    h.sub.text = if (grid) {
+                        progressText(b)
+                    } else {
+                        listOf(
+                            b.type.uppercase(), progressText(b), wanZi(b.words), b.author, b.cp,
+                            b.tags.joinToString(" ") { "#$it" },
+                            if (folder != null && (query.isNotEmpty() || tab != 0 || filterKind != 0)) folder.name else ""
+                        ).filter { it.isNotEmpty() }.joinToString(" · ")
+                    }
+                    h.star.visibility = View.VISIBLE
+                    h.star.text = if (b.favorite) "★" else "☆"
+                    h.star.setOnClickListener {
+                        b.favorite = !b.favorite
+                        Store.save()
+                        rebuild()
+                    }
+                    h.more.setOnClickListener { bookMenu(b) }
+                    h.itemView.setOnClickListener { openBook(b, -1, -1) }
+                }
+                is Row.M -> {
+                    val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
+                    h.icon?.text = "●"
+                    h.icon?.setTextColor(col)
+                    h.title.text = r.mark.note
+                    h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
+                    h.more.setOnClickListener {
+                        confirm("删除这个书签?") {
+                            Store.bookmarks.removeAll { it.id == r.mark.id }
+                            Store.save()
+                            rebuild()
+                        }
+                    }
+                    h.itemView.setOnClickListener {
+                        val b = r.book
+                        if (b != null) openBook(b, r.mark.chapter, r.mark.para)
+                    }
+                }
+            }
+        }
+    }
+
+    private val touch = ItemTouchHelper(object : ItemTouchHelper.Callback() {
+        override fun getMovementFlags(rv: RecyclerView, vh: RecyclerView.ViewHolder): Int {
+            val pos = vh.bindingAdapterPosition
+            val ok = tab == 0 && query.isEmpty() && filterKind == 0 && pos in rows.indices && rows[pos] is Row.B
+            val dirs = if (gridMode()) {
+                ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT
+            } else {
+                ItemTouchHelper.UP or ItemTouchHelper.DOWN
+            }
+            return if (ok) ItemTouchHelper.Callback.makeMovementFlags(dirs, 0) else 0
+        }
+
+        override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+            val a = vh.bindingAdapterPosition
+            val b = target.bindingAdapterPosition
+            if (a !in rows.indices || b !in rows.indices) return false
+            if (Prefs.sort != 0) return false
+            val ra = rows[a]
+            val rb = rows[b]
+            if (ra is Row.B && rb is Row.B) {
+                Collections.swap(rows, a, b)
+                val ia = Store.books.indexOf(ra.book)
+                val ib = Store.books.indexOf(rb.book)
+                if (ia >= 0 && ib >= 0) Collections.swap(Store.books, ia, ib)
+                adapter.notifyItemMoved(a, b)
+                return true
+            }
+            return false
+        }
+
+        override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {}
+
+        override fun isLongPressDragEnabled(): Boolean = true
+
+        override fun onChildDraw(
+            c: Canvas, rv: RecyclerView, vh: RecyclerView.ViewHolder,
+            dX: Float, dY: Float, actionState: Int, isCurrentlyActive: Boolean
+        ) {
+            super.onChildDraw(c, rv, vh, dX, dY, actionState, isCurrentlyActive)
+            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
+            val cx = vh.itemView.left + dX + vh.itemView.width / 2f
+            val cy = vh.itemView.top + dY + vh.itemView.height / 2f
+            var found: View? = null
+            for (i in 0 until rv.childCount) {
+                val ch = rv.getChildAt(i)
+                if (ch === vh.itemView) continue
+                if (cx >= ch.left && cx <= ch.right && cy >= ch.top + ch.translationY && cy <= ch.bottom + ch.translationY) {
+                    found = ch
+                    break
+                }
+            }
+            val pos = if (found != null) rv.getChildAdapterPosition(found) else -1
+            val row = if (pos in rows.indices) rows[pos] else null
+            val isTarget = row is Row.F || row === Row.Up
+            val newHl = if (isTarget) found else null
+            if (hlView !== newHl) {
+                hlView?.setBackgroundColor(Color.WHITE)
+                hlView = newHl
+                hlView?.setBackgroundColor(0xFFFFE0B2.toInt())
+            }
+            dropRow = if (isTarget) row else null
+        }
+
+        override fun clearView(rv: RecyclerView, vh: RecyclerView.ViewHolder) {
+            super.clearView(rv, vh)
+            hlView?.setBackgroundColor(Color.WHITE)
+            hlView = null
+            val d = dropRow
+            dropRow = null
+            val r = rows.getOrNull(vh.bindingAdapterPosition)
+            if (d != null && r is Row.B) {
+                r.book.folderId = if (d is Row.F) d.folder.id else null
+                Store.save()
+                rv.post {
+                    rebuild()
+                    Toast.makeText(this@MainActivity, "已移动", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Store.save()
+            }
+        }
+    })
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
+        list = findViewById(R.id.list)
+        empty = findViewById(R.id.empty)
+        list.adapter = adapter
+        touch.attachToRecyclerView(list)
+        val tabs = findViewById<TabLayout>(R.id.tabs)
+        tabs.addTab(tabs.newTab().setText("书架"))
+        tabs.addTab(tabs.newTab().setText("收藏"))
+        tabs.addTab(tabs.newTab().setText("书签"))
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(t: TabLayout.Tab) {
+                tab = t.position
+                rebuild()
+            }
+
+            override fun onTabUnselected(t: TabLayout.Tab) {}
+            override fun onTabReselected(t: TabLayout.Tab) {}
+        })
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (filterKind != 0) {
+                    filterKind = 0
+                    filterVal = ""
+                    rebuild()
+                } else if (cur != null && tab == 0) {
+                    cur = null
+                    rebuild()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+        addOnNewIntentListener { handleIntent(it) }
+        rebuild()
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        rebuild()
+        measureMissing()
+    }
+
+    private fun measureMissing() {
+        if (measuring) return
+        val todo = Store.books.filter { it.words < 0 }
+        if (todo.isEmpty()) return
+        measuring = true
+        Thread {
+            for (b in todo) {
+                try {
+                    Importer.measure(b)
+                } catch (e: Exception) {
+                    b.words = 0
+                }
+            }
+            Store.save()
+            runOnUiThread {
+                measuring = false
+                rebuild()
+            }
+        }.start()
+    }
+
+    private fun handleIntent(i: Intent?) {
+        if (i == null || i.action != Intent.ACTION_VIEW) return
+        val u = i.data ?: return
+        i.action = null
+        importUris(listOf(u), true)
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.main_menu, menu)
+        val item = menu.findItem(R.id.action_search)
+        val sv = item.actionView as SearchView
+        sv.queryHint = "搜索书名 / 作者 / CP / 标签"
+        sv.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+            override fun onQueryTextSubmit(q: String?): Boolean = true
+            override fun onQueryTextChange(q: String?): Boolean {
+                query = q ?: ""
+                rebuild()
+                return true
+            }
+        })
+        item.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
+            override fun onMenuItemActionExpand(i: MenuItem): Boolean = true
+            override fun onMenuItemActionCollapse(i: MenuItem): Boolean {
+                query = ""
+                rebuild()
+                return true
+            }
+        })
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        when (item.itemId) {
+            R.id.action_sort -> sortDialog()
+            R.id.action_view -> {
+                Prefs.view = 1 - Prefs.view
+                rebuild()
+            }
+            R.id.action_filter -> filterDialog()
+            R.id.action_me -> statsDialog()
+            R.id.action_import -> pickFiles.launch(arrayOf("*/*"))
+            R.id.action_scan -> {
+                Toast.makeText(this, "请选择要扫描的文件夹(例如 Download 或 Documents)", Toast.LENGTH_LONG).show()
+                pickTree.launch(null)
+            }
+            R.id.action_newfolder -> input("新建文件夹", "") { name ->
+                if (name.isNotBlank()) {
+                    Store.folders.add(Folder(UUID.randomUUID().toString(), name.trim()))
+                    Store.save()
+                    rebuild()
+                }
+            }
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
+    private fun countIn(f: Folder): Int = Store.books.count { it.folderId == f.id }
+
+    private fun emptyLast(a: String, b: String): Int = when {
+        a.isEmpty() && b.isEmpty() -> 0
+        a.isEmpty() -> 1
+        b.isEmpty() -> -1
+        else -> collator.compare(a, b)
+    }
+
+    private fun sorted(l: List<Book>): List<Book> {
+        if (Prefs.sort == 0) return l
+        val cmp: Comparator<Book> = when (Prefs.sort) {
+            1 -> compareBy<Book> { it.added }
+            2 -> compareBy<Book> { it.modified }
+            3 -> Comparator<Book> { a, b -> collator.compare(a.title, b.title) }
+            4 -> Comparator<Book> { a, b ->
+                val c = emptyLast(a.author, b.author)
+                if (c != 0) c else collator.compare(a.title, b.title)
+            }
+            else -> Comparator<Book> { a, b ->
+                val c = emptyLast(a.cp, b.cp)
+                if (c != 0) c else collator.compare(a.title, b.title)
+            }
+        }
+        val s = l.sortedWith(cmp)
+        return if (Prefs.sortDesc) s.reversed() else s
+    }
+
+    private fun matchQuery(b: Book, q: String): Boolean =
+        b.title.lowercase().contains(q) || b.author.lowercase().contains(q) || b.cp.lowercase().contains(q) ||
+            b.tags.any { it.lowercase().contains(q) } || b.extra.values.any { it.lowercase().contains(q) }
+
+    private fun matchFilter(b: Book): Boolean = when (filterKind) {
+        1 -> b.tags.contains(filterVal)
+        2 -> b.author == filterVal
+        3 -> b.cp == filterVal
+        else -> true
+    }
+
+    fun rebuild() {
+        if (cur != null && Store.folders.none { it.id == cur!!.id }) cur = null
+        val g = gridMode()
+        if (lastGrid != g) {
+            list.layoutManager = if (g) GridLayoutManager(this, 3) else LinearLayoutManager(this)
+            lastGrid = g
+        }
+        rows.clear()
+        val q = query.trim().lowercase()
+        when (tab) {
+            0 -> {
+                if (q.isNotEmpty() || filterKind != 0) {
+                    if (filterKind == 0) {
+                        for (f in Store.folders) if (f.name.lowercase().contains(q)) rows.add(Row.F(f, countIn(f)))
+                    }
+                    for (b in sorted(Store.books.filter { matchFilter(it) && (q.isEmpty() || matchQuery(it, q)) })) rows.add(Row.B(b))
+                } else if (cur == null) {
+                    for (f in Store.folders) rows.add(Row.F(f, countIn(f)))
+                    for (b in sorted(Store.books.filter { it.folderId == null })) rows.add(Row.B(b))
+                } else {
+                    rows.add(Row.Up)
+                    for (b in sorted(Store.books.filter { it.folderId == cur!!.id })) rows.add(Row.B(b))
+                }
+            }
+            1 -> {
+                for (b in sorted(Store.books.filter { it.favorite && matchFilter(it) && (q.isEmpty() || matchQuery(it, q)) })) rows.add(Row.B(b))
+            }
+            else -> {
+                for (m in Store.bookmarks.sortedByDescending { it.time }) {
+                    rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
+                }
+            }
+        }
+        adapter.notifyDataSetChanged()
+        empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        supportActionBar?.title = if (tab == 0 && cur != null) cur!!.name else "阅读听书"
+        val kinds = arrayOf("", "标签", "作者", "CP")
+        supportActionBar?.subtitle = if (filterKind != 0) "筛选 " + kinds[filterKind] + ":" + filterVal + "(返回键取消)" else null
+    }
+
+    private fun sortDialog() {
+        val b = AlertDialog.Builder(this).setTitle("排序方式")
+        b.setSingleChoiceItems(sortNames, Prefs.sort) { d, w ->
+            Prefs.sort = w
+            Prefs.sortDesc = (w == 1 || w == 2)
+            d.dismiss()
+            rebuild()
+        }
+        b.setPositiveButton(if (Prefs.sortDesc) "改为升序" else "改为降序") { _, _ ->
+            Prefs.sortDesc = !Prefs.sortDesc
+            rebuild()
+        }
+        b.setNegativeButton("关闭", null).show()
+    }
+
+    private fun filterDialog() {
+        val labels = ArrayList<String>()
+        val kinds = ArrayList<Int>()
+        val vals = ArrayList<String>()
+        labels.add("全部(取消筛选)"); kinds.add(0); vals.add("")
+        for (t in Store.books.flatMap { it.tags }.distinct().sortedWith { a, b -> collator.compare(a, b) }) {
+            labels.add("标签:$t"); kinds.add(1); vals.add(t)
+        }
+        for (t in Store.books.map { it.author }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> collator.compare(a, b) }) {
+            labels.add("作者:$t"); kinds.add(2); vals.add(t)
+        }
+        for (t in Store.books.map { it.cp }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> collator.compare(a, b) }) {
+            labels.add("CP:$t"); kinds.add(3); vals.add(t)
+        }
+        AlertDialog.Builder(this).setTitle("筛选").setItems(labels.toTypedArray()) { _, w ->
+            filterKind = kinds[w]
+            filterVal = vals[w]
+            rebuild()
+        }.setNegativeButton("关闭", null).show()
+    }
+
+    private fun statsDialog() {
+        val s = Store.stats
+        val msg = "累计收听:" + s.days.size + " 天\n" +
+            "累计字数:" + String.format(Locale.US, "%.2f", s.readChars / 10000.0) + " 万字\n" +
+            "累计时长:" + String.format(Locale.US, "%.1f", s.listenMs / 3600000.0) + " 小时"
+        AlertDialog.Builder(this).setTitle("我的收听").setMessage(msg).setPositiveButton("好", null).show()
+    }
+
+    private fun editInfo(b: Book) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), dp(8))
+        fun field(hint: String, v: String): EditText {
+            val e = EditText(this)
+            e.hint = hint
+            e.setText(v)
+            e.setSingleLine()
+            box.addView(e)
+            return e
+        }
+        val eAuthor = field("作者", b.author)
+        val eCp = field("CP", b.cp)
+        val eTags = field("标签(用逗号或空格分隔)", b.tags.joinToString(","))
+        val extraBox = LinearLayout(this)
+        extraBox.orientation = LinearLayout.VERTICAL
+        box.addView(extraBox)
+        fun addRow(k: String, v: String) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            val ek = EditText(this)
+            ek.hint = "字段名"
+            ek.setText(k)
+            ek.setSingleLine()
+            ek.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val ev = EditText(this)
+            ev.hint = "内容"
+            ev.setText(v)
+            ev.setSingleLine()
+            ev.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f)
+            val del = TextView(this)
+            del.text = "✕"
+            del.textSize = 20f
+            del.setPadding(dp(12), dp(8), dp(4), dp(8))
+            del.setOnClickListener { extraBox.removeView(row) }
+            row.addView(ek)
+            row.addView(ev)
+            row.addView(del)
+            extraBox.addView(row)
+        }
+        for ((k, v) in b.extra) addRow(k, v)
+        val add = Button(this)
+        add.text = "＋ 添加自定义字段"
+        add.setOnClickListener { addRow("", "") }
+        box.addView(add)
+        val sv = ScrollView(this)
+        sv.addView(box)
+        AlertDialog.Builder(this).setTitle("编辑《${b.title}》").setView(sv)
+            .setPositiveButton("保存") { _, _ ->
+                b.author = eAuthor.text.toString().trim()
+                b.cp = eCp.text.toString().trim()
+                b.tags = eTags.text.toString().split(Regex("[,，、;；\\s]+")).filter { it.isNotBlank() }.distinct().toMutableList()
+                val ex = LinkedHashMap<String, String>()
+                for (i in 0 until extraBox.childCount) {
+                    val row = extraBox.getChildAt(i) as LinearLayout
+                    val k = (row.getChildAt(0) as EditText).text.toString().trim()
+                    val v = (row.getChildAt(1) as EditText).text.toString().trim()
+                    if (k.isNotEmpty()) ex[k] = v
+                }
+                b.extra = ex
+                b.modified = System.currentTimeMillis()
+                Store.save()
+                rebuild()
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun openBook(b: Book, ch: Int, para: Int) {
+        startActivity(
+            Intent(this, ReaderActivity::class.java).putExtra("id", b.id).putExtra("ch", ch).putExtra("para", para)
+        )
+    }
+
+    private fun input(title: String, init: String, ok: (String) -> Unit) {
+        val et = EditText(this)
+        et.setText(init)
+        et.setSelectAllOnFocus(true)
+        AlertDialog.Builder(this).setTitle(title).setView(et)
+            .setPositiveButton("确定") { _, _ -> ok(et.text.toString()) }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun confirm(msg: String, ok: () -> Unit) {
+        AlertDialog.Builder(this).setMessage(msg)
+            .setPositiveButton("确定") { _, _ -> ok() }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun folderMenu(f: Folder) {
+        AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("重命名", "删除文件夹(书会回到书架)")) { _, w ->
+            if (w == 0) {
+                input("重命名文件夹", f.name) { n ->
+                    if (n.isNotBlank()) {
+                        f.name = n.trim()
+                        Store.save()
+                        rebuild()
+                    }
+                }
+            } else {
+                confirm("删除文件夹「${f.name}」?里面的书不会被删除。") {
+                    for (b in Store.books) if (b.folderId == f.id) b.folderId = null
+                    Store.folders.remove(f)
+                    if (cur?.id == f.id) cur = null
+                    Store.save()
+                    rebuild()
+                }
+            }
+        }.show()
+    }
+
+    private fun bookMenu(b: Book) {
+        val items = arrayOf(if (b.favorite) "取消收藏" else "收藏", "重命名", "编辑作者 / CP / 标签", "移动到文件夹", "删除")
+        AlertDialog.Builder(this).setTitle(b.title).setItems(items) { _, w ->
+            when (w) {
+                0 -> {
+                    b.favorite = !b.favorite
+                    Store.save()
+                    rebuild()
+                }
+                1 -> input("重命名", b.title) { n ->
+                    if (n.isNotBlank()) {
+                        b.title = n.trim()
+                        Store.save()
+                        rebuild()
+                    }
+                }
+                2 -> editInfo(b)
+                3 -> moveDialog(b)
+                4 -> confirm("删除《${b.title}》?书签也会一起删除。") { deleteBook(b) }
+            }
+        }.show()
+    }
+
+    private fun moveDialog(b: Book) {
+        val names = ArrayList<String>()
+        names.add("书架(不放入文件夹)")
+        for (f in Store.folders) names.add(f.name)
+        AlertDialog.Builder(this).setTitle("移动到").setItems(names.toTypedArray()) { _, w ->
+            b.folderId = if (w == 0) null else Store.folders[w - 1].id
+            Store.save()
+            rebuild()
+        }.show()
+    }
+
+    private fun deleteBook(b: Book) {
+        val s = SpeakService.instance
+        if (s != null && s.book?.id == b.id) s.pause()
+        Store.fileOf(b).delete()
+        Store.books.remove(b)
+        Store.bookmarks.removeAll { it.bookId == b.id }
+        Store.save()
+        rebuild()
+    }
+
+    private fun importUris(uris: List<Uri>, openFirst: Boolean) {
+        val folderId = if (tab == 0) cur?.id else null
+        Toast.makeText(this, "正在导入…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val got = ArrayList<Book>()
+            var skipped = 0
+            for (u in uris) {
+                val b = try {
+                    Importer.copyIn(this, u, folderId)
+                } catch (e: Exception) {
+                    null
+                }
+                if (b != null) got.add(b) else skipped++
+            }
+            runOnUiThread {
+                var n = 0
+                var first: Book? = null
+                for (b in got) {
+                    val r = Store.addBook(b)
+                    if (r === b) n++
+                    if (first == null) first = r
+                }
+                rebuild()
+                Toast.makeText(
+                    this,
+                    "已导入 $n 本" + (if (skipped > 0) ",$skipped 个不支持或失败(仅支持 epub / txt)" else ""),
+                    Toast.LENGTH_LONG
+                ).show()
+                if (openFirst && first != null) openBook(first, -1, -1)
+            }
+        }.start()
+    }
+
+    private fun scanTree(uri: Uri) {
+        Toast.makeText(this, "正在扫描,请稍候…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val found = ArrayList<DocumentFile>()
+            fun walk(d: DocumentFile, depth: Int) {
+                if (depth > 8 || found.size > 2000) return
+                for (f in d.listFiles()) {
+                    if (f.isDirectory) {
+                        walk(f, depth + 1)
+                    } else {
+                        val n = (f.name ?: "").lowercase()
+                        if (n.endsWith(".epub") || n.endsWith(".txt")) found.add(f)
+                    }
+                }
+            }
+            val root = DocumentFile.fromTreeUri(this, uri)
+            if (root != null) walk(root, 0)
+            runOnUiThread { showScanResult(found) }
+        }.start()
+    }
+
+    private fun showScanResult(found: List<DocumentFile>) {
+        if (found.isEmpty()) {
+            Toast.makeText(this, "没有找到 epub / txt 文件", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = Array(found.size) { (found[it].name ?: "?") + "  (" + (found[it].length() / 1024) + " KB)" }
+        val checked = BooleanArray(found.size) { true }
+        val dlg = AlertDialog.Builder(this).setTitle("找到 ${found.size} 个文档")
+            .setMultiChoiceItems(labels, checked) { _, i, c -> checked[i] = c }
+            .setPositiveButton("导入所选") { _, _ ->
+                val sel = found.indices.filter { checked[it] }.map { found[it].uri }
+                if (sel.isNotEmpty()) importUris(sel, false)
+            }
+            .setNeutralButton("全选/全不选", null)
+            .setNegativeButton("取消", null).create()
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val all = checked.all { it }
+            for (i in checked.indices) {
+                checked[i] = !all
+                dlg.listView.setItemChecked(i, !all)
+            }
+        }
+    }
+}
