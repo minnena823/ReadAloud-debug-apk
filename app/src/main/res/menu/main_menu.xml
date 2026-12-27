@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_search"
+        android:icon="@android:drawable/ic_menu_search"
+        android:title="搜索"
+        app:actionViewClass="androidx.appcompat.widget.SearchView"
+        app:showAsAction="ifRoom|collapseActionView" />
+    <item
+        android:id="@+id/action_sort"
+        android:icon="@android:drawable/ic_menu_sort_by_size"
+        android:title="排序"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_view"
+        android:title="切换 网格/列表 视图"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_filter"
+        android:title="按作者 / CP / 标签筛选"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_me"
+        android:title="我的收听"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_import"
+        android:title="导入文件"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_scan"
+        android:title="扫描文件夹并导入"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_newfolder"
+        android:title="新建文件夹"
+        app:showAsAction="never" />
+</menu>
