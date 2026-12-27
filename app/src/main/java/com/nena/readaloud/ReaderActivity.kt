@@ -76,7 +76,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             notifyDataSetChanged()
         }
 
-        fun setCurrent(c: Int) {
+        fun markCurrent(c: Int) {
             val old = current
             current = c
             if (old in data.indices) notifyItemChanged(old)
@@ -183,7 +183,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     override fun onPosition() {
         val s = svc ?: return
-        adapter.setCurrent(s.para)
+        adapter.markCurrent(s.para)
         scrollTo(s.para)
     }
 
