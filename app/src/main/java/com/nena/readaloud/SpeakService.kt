@@ -80,7 +80,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     private var focusReq: AudioFocusRequest? = null
     private var playStart = 0L
     private var counter = 0
-    private var sherpa: SherpaVoice? = null
+    private var sherpa: TtsVoice? = null
     private var useSherpa = false
     private var loadingVoice = false
 
@@ -305,7 +305,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         loadingVoice = true
         Toast.makeText(this, "正在加载离线音库「" + m.name + "」,首次可能需要几秒…", Toast.LENGTH_SHORT).show()
         Thread {
-            var v: SherpaVoice? = null
+            var v: TtsVoice? = null
             var err = ""
             try {
                 v = Voices.load(applicationContext, m)
@@ -320,7 +320,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     gen++
                     val old = sherpa
                     sherpa = v
-                    old?.release()
+                    if (old != null) Thread { old.release() }.start()
                     play()
                 } else {
                     Toast.makeText(this, "离线音库加载失败:$err,已改用系统语音", Toast.LENGTH_LONG).show()

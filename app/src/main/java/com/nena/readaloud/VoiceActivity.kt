@@ -104,6 +104,9 @@ class VoiceActivity : AppCompatActivity() {
         val mirror = btn("修改下载地址前缀(下载慢或失败时用)") { mirrorDialog() }
         mirror.layoutParams = LinearLayout.LayoutParams(-1, -2)
         box.addView(mirror)
+        val hfBtn = btn("修改 HuggingFace 地址(日语音库用,可换镜像)") { hfDialog() }
+        hfBtn.layoutParams = LinearLayout.LayoutParams(-1, -2)
+        box.addView(hfBtn)
 
         for (m in Voices.list) {
             val card = LinearLayout(this)
@@ -123,10 +126,12 @@ class VoiceActivity : AppCompatActivity() {
             r1.orientation = LinearLayout.HORIZONTAL
             if (!inst) {
                 r1.addView(btn("下载") { startDownload(m) })
-                r1.addView(btn("导入本地包") {
-                    pendingImport = m
-                    pick.launch(arrayOf("*/*"))
-                })
+                if (m.type != "piperplus") {
+                    r1.addView(btn("导入本地包") {
+                        pendingImport = m
+                        pick.launch(arrayOf("*/*"))
+                    })
+                }
             } else {
                 r1.addView(btn("设为默认…") { chooseDefault(m) })
                 r1.addView(btn("试听") { preview(m) })
@@ -152,6 +157,17 @@ class VoiceActivity : AppCompatActivity() {
                 Prefs.mirror = et.text.toString().trim().ifEmpty { Voices.DEFAULT_MIRROR }
             }
             .setNeutralButton("恢复默认") { _, _ -> Prefs.mirror = Voices.DEFAULT_MIRROR }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun hfDialog() {
+        val et = EditText(this)
+        et.setText(Prefs.hfBase)
+        AlertDialog.Builder(this).setTitle("HuggingFace 地址(以 / 结尾)").setView(et)
+            .setPositiveButton("保存") { _, _ ->
+                Prefs.hfBase = et.text.toString().trim().ifEmpty { "https://huggingface.co/" }
+            }
+            .setNeutralButton("用 hf-mirror.com") { _, _ -> Prefs.hfBase = "https://hf-mirror.com/" }
             .setNegativeButton("取消", null).show()
     }
 

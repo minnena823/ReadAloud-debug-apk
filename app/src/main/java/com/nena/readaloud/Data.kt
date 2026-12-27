@@ -188,6 +188,10 @@ object Prefs {
         get() = sp.getString("mirror", Voices.DEFAULT_MIRROR) ?: Voices.DEFAULT_MIRROR
         set(v) { sp.edit().putString("mirror", v).apply() }
 
+    var hfBase: String
+        get() = sp.getString("hfBase", "https://huggingface.co/") ?: "https://huggingface.co/"
+        set(v) { sp.edit().putString("hfBase", v).apply() }
+
     fun voice(k: String): String = sp.getString("voice_$k", "") ?: ""
     fun setVoice(k: String, id: String) { sp.edit().putString("voice_$k", id).apply() }
     fun sid(k: String): Int = sp.getInt("sid_$k", 0)

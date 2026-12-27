@@ -24,15 +24,40 @@ class VoiceModel(
     val size: String, val desc: String, val speakers: List<Speaker> = emptyList()
 )
 
-class SherpaVoice(val id: String, private val tts: OfflineTts) {
+interface TtsVoice {
+    val id: String
+    fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int>
+    fun release()
+}
+
+class PlusVoice(override val id: String, private var handle: Long, private val sr: Int, private val baseLen: Float) : TtsVoice {
     private val lock = ReentrantLock()
 
-    fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
+    override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
+        if (handle == 0L) throw IllegalStateException("音库已释放")
+        val ls = if (Math.abs(speed - 1f) < 0.01f) 0f else (baseLen / speed).coerceIn(0.5f, 2.5f)
+        Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
+    }
+
+    override fun release() {
+        lock.withLock {
+            if (handle != 0L) {
+                PiperPlusNative.free(handle)
+                handle = 0L
+            }
+        }
+    }
+}
+
+class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoice {
+    private val lock = ReentrantLock()
+
+    override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         val a = tts.generate(text = text, sid = sid, speed = speed)
         Pair(a.samples, a.sampleRate)
     }
 
-    fun release() {
+    override fun release() {
         lock.withLock {
             try {
                 tts.release()
@@ -65,6 +90,11 @@ object Voices {
             kokoroSpeakers
         ),
         VoiceModel(
+            "piperplus-tsukuyomi-chan", "piper-plus 日语(つくよみちゃん)", "piperplus", listOf("ja"),
+            "模型约 40MB + 词典约 102MB",
+            "专门的日语读音处理(OpenJTalk),汉字读音和语调远好于 Kokoro 的日语。需要联网到 HuggingFace 下载;声音来自つくよみちゃん语料,公开分享时请按官方要求署名「Piper Plus:つくよみちゃん」。"
+        ),
+        VoiceModel(
             "vits-melo-tts-zh_en", "MeloTTS 中英", "vits", listOf("zh", "en"), "约 163MB",
             "单一声音,中英混读自然,体积适中。"
         ),
@@ -90,7 +120,10 @@ object Voices {
 
     fun dir(ctx: Context, m: VoiceModel): File = File(File(ctx.filesDir, "voices"), m.id)
 
-    fun installed(ctx: Context, m: VoiceModel): Boolean = File(dir(ctx, m), ".ok").exists()
+    fun dictDir(ctx: Context): File = File(File(ctx.filesDir, "voices"), "_dic")
+
+    fun installed(ctx: Context, m: VoiceModel): Boolean =
+        File(dir(ctx, m), ".ok").exists() && (m.type != "piperplus" || File(dictDir(ctx), "sys.dic").exists())
 
     fun delete(ctx: Context, m: VoiceModel) {
         dir(ctx, m).deleteRecursively()
@@ -124,14 +157,11 @@ object Voices {
         }
     }
 
-    fun download(ctx: Context, m: VoiceModel, progress: (Long, Long) -> Unit) {
-        var url = Prefs.mirror.trim().ifEmpty { DEFAULT_MIRROR }
-        if (!url.endsWith("/")) url += "/"
-        var u = URL(url + m.id + ".tar.bz2")
-        var conn: HttpURLConnection
+    private fun open(first: String): HttpURLConnection {
+        var u = URL(first)
         var hops = 0
         while (true) {
-            conn = u.openConnection() as HttpURLConnection
+            val conn = u.openConnection() as HttpURLConnection
             conn.connectTimeout = 20000
             conn.readTimeout = 30000
             conn.instanceFollowRedirects = false
@@ -142,9 +172,89 @@ object Voices {
                 conn.disconnect()
                 continue
             }
-            if (code != 200) throw IllegalStateException("下载失败 HTTP $code")
-            break
+            if (code != 200) throw IllegalStateException("下载失败 HTTP $code ($first)")
+            return conn
         }
+    }
+
+    private fun fetchFile(url: String, dest: File, progress: (Long, Long) -> Unit) {
+        val conn = open(url)
+        val total = conn.contentLengthLong
+        conn.inputStream.use { i ->
+            dest.outputStream().use { o ->
+                val buf = ByteArray(1 shl 16)
+                var n = 0L
+                while (true) {
+                    val r = i.read(buf)
+                    if (r < 0) break
+                    o.write(buf, 0, r)
+                    n += r
+                    progress(n, total)
+                }
+            }
+        }
+    }
+
+    private fun downloadPlus(ctx: Context, m: VoiceModel, progress: (Long, Long) -> Unit) {
+        var hf = Prefs.hfBase.trim().ifEmpty { "https://huggingface.co/" }
+        if (!hf.endsWith("/")) hf += "/"
+        val root = File(ctx.filesDir, "voices")
+        root.mkdirs()
+        if (!File(dir(ctx, m), ".ok").exists()) {
+            val tmp = File(root, m.id + ".part")
+            tmp.deleteRecursively()
+            tmp.mkdirs()
+            val base = hf + "ayousanz/piper-plus-tsukuyomi-chan/resolve/main/"
+            fetchFile(base + "config.json", File(tmp, "config.json"), progress)
+            fetchFile(base + "tsukuyomi-chan-6lang-fp16.onnx", File(tmp, "model.onnx"), progress)
+            val target = dir(ctx, m)
+            target.deleteRecursively()
+            if (!tmp.renameTo(target)) throw IllegalStateException("保存失败")
+            File(target, ".ok").writeText("1")
+        }
+        if (!File(dictDir(ctx), "sys.dic").exists()) {
+            val part = File(root, "_dic.part")
+            part.deleteRecursively()
+            part.mkdirs()
+            val partPath = part.canonicalPath
+            val conn = open(hf + "ayousanz/piper-plus-base/resolve/main/open_jtalk_dic.tar")
+            val total = conn.contentLengthLong
+            val counting = Counting(conn.inputStream) { progress(it, total) }
+            TarArchiveInputStream(BufferedInputStream(counting, 1 shl 16)).use { tar ->
+                while (true) {
+                    val e = tar.nextTarEntry ?: break
+                    val name = e.name.replace('\\', '/').removePrefix("./")
+                    if (name.isEmpty()) continue
+                    val out = File(part, name)
+                    if (!out.canonicalPath.startsWith(partPath)) continue
+                    if (e.isDirectory) {
+                        out.mkdirs()
+                    } else if (e.isFile) {
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { o -> tar.copyTo(o, 1 shl 16) }
+                    }
+                }
+            }
+            var src = part
+            if (!File(src, "sys.dic").exists()) {
+                src = part.listFiles { x -> x.isDirectory && File(x, "sys.dic").exists() }?.firstOrNull()
+                    ?: throw IllegalStateException("词典包里找不到 sys.dic")
+            }
+            val dd = dictDir(ctx)
+            dd.deleteRecursively()
+            if (!src.renameTo(dd)) throw IllegalStateException("词典保存失败")
+            part.deleteRecursively()
+        }
+    }
+
+    fun download(ctx: Context, m: VoiceModel, progress: (Long, Long) -> Unit) {
+        if (m.type == "piperplus") {
+            downloadPlus(ctx, m, progress)
+            return
+        }
+        var url = Prefs.mirror.trim().ifEmpty { DEFAULT_MIRROR }
+        if (!url.endsWith("/")) url += "/"
+        val conn = open(url + m.id + ".tar.bz2")
         val total = conn.contentLengthLong
         conn.inputStream.use { extract(ctx, m, it, total, progress) }
     }
@@ -187,8 +297,24 @@ object Voices {
         File(target, ".ok").writeText("1")
     }
 
-    fun load(ctx: Context, m: VoiceModel): SherpaVoice {
+    fun load(ctx: Context, m: VoiceModel): TtsVoice {
         val d = dir(ctx, m)
+        if (m.type == "piperplus") {
+            val cfgFile = File(d, "config.json")
+            val baseLen = try {
+                org.json.JSONObject(cfgFile.readText()).optJSONObject("inference")?.optDouble("length_scale", 1.0)?.toFloat() ?: 1f
+            } catch (e: Exception) {
+                1f
+            }
+            val h = PiperPlusNative.create(
+                File(d, "model.onnx").absolutePath, cfgFile.absolutePath, dictDir(ctx).absolutePath
+            )
+            try {
+                PiperPlusNative.setLanguage(h, "ja")
+            } catch (e: Throwable) {
+            }
+            return PlusVoice(m.id, h, PiperPlusNative.sampleRate(h), if (baseLen > 0f) baseLen else 1f)
+        }
         fun path(n: String) = File(d, n).absolutePath
         val onnx = d.listFiles { x -> x.isFile && x.name.endsWith(".onnx") }?.firstOrNull()?.absolutePath
             ?: throw IllegalStateException("找不到 .onnx 模型文件")

@@ -17,6 +17,10 @@
 - 离线音库(sherpa-onnx):菜单「语音库」下载 Kokoro、MeloTTS、Piper 中英文声音;可为中文、日语、英语分别指定默认音库;未指定的语言仍用系统语音。
 - 下载慢可改下载地址前缀,或在浏览器下载 tar.bz2 后用「导入本地包」。
 
+## v1.3(阶段2.5)更新
+- 日语离线音库:piper-plus(つくよみちゃん),用 OpenJTalk 处理日语读音。语音库页面下载(模型约40MB+词典约102MB,来自 HuggingFace),设为「日语」默认即可。
+- 构建时 GitHub Actions 会自动下载 piper-plus 的 Android 原生库(已校验 SHA-256)。
+
 ## 方式 A:不装任何软件,用 GitHub 在线编译 APK
 1. 注册/登录 github.com,新建一个私有仓库 (New repository)。
 2. 把本压缩包解压后的全部文件(含隐藏的 .github 文件夹)上传到仓库根目录。
