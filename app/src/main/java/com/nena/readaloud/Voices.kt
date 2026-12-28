@@ -309,10 +309,6 @@ object Voices {
             val h = PiperPlusNative.create(
                 File(d, "model.onnx").absolutePath, cfgFile.absolutePath, dictDir(ctx).absolutePath
             )
-            try {
-                PiperPlusNative.setLanguage(h, "ja")
-            } catch (e: Throwable) {
-            }
             return PlusVoice(m.id, h, PiperPlusNative.sampleRate(h), if (baseLen > 0f) baseLen else 1f)
         }
         fun path(n: String) = File(d, n).absolutePath

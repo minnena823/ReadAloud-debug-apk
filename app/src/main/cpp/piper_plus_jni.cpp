@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <dlfcn.h>
 #include <cstring>
 #include <string>
 #include <android/log.h>
@@ -20,6 +21,9 @@ public:
     ~StrGuard() { if (str_) env_->ReleaseStringUTFChars(jstr_, str_); }
     const char *get() const { return str_; }
 };
+
+static int32_t g_jaId = -1;
+typedef int32_t (*LangIdFn)(const PiperPlusEngine *, const char *);
 
 static void throwErr(JNIEnv *env, const char *fallback) {
     const char *msg = piper_plus_get_last_error();
@@ -49,15 +53,10 @@ Java_com_nena_readaloud_PiperPlusNative_create(JNIEnv *env, jobject, jstring mod
         throwErr(env, "piper_plus_create failed");
         return 0;
     }
+    g_jaId = -1;
+    LangIdFn fn = reinterpret_cast<LangIdFn>(dlsym(RTLD_DEFAULT, "piper_plus_language_id"));
+    if (fn != nullptr) g_jaId = fn(engine, "ja");
     return reinterpret_cast<jlong>(engine);
-}
-
-JNIEXPORT void JNICALL
-Java_com_nena_readaloud_PiperPlusNative_setLanguage(JNIEnv *env, jobject, jlong handle, jstring lang) {
-    auto *engine = reinterpret_cast<PiperPlusEngine *>(handle);
-    StrGuard l(env, lang);
-    PiperPlusStatus st = piper_plus_set_language(engine, l.get());
-    if (st != PIPER_PLUS_OK) throwErr(env, "set_language failed");
 }
 
 JNIEXPORT jfloatArray JNICALL
@@ -67,6 +66,7 @@ Java_com_nena_readaloud_PiperPlusNative_synth(JNIEnv *env, jobject, jlong handle
     if (!t.get()) { throwErr(env, "text is null"); return nullptr; }
     PiperPlusSynthOptions opts = piper_plus_default_options();
     opts.speaker_id = static_cast<int32_t>(sid);
+    if (g_jaId >= 0) opts.language_id = g_jaId;
     if (lengthScale > 0.0f) opts.length_scale = lengthScale;
     float *samples = nullptr;
     int32_t n = 0;
