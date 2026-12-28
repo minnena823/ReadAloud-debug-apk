@@ -1,0 +1,130 @@
+package com.nena.readaloud
+
+import android.content.Context
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.Locale
+
+object BookUi {
+    fun progress(b: Book): String {
+        if (b.chapter == 0 && b.para == 0) return "未读"
+        if (b.chCount <= 0) return "已读"
+        val pct = (b.chapter * 100 / b.chCount).coerceIn(1, 100)
+        return "已读" + pct + "%"
+    }
+
+    fun words(n: Long): String = when {
+        n < 0 -> ""
+        n >= 10000 -> String.format(Locale.US, "%.1f万字", n / 10000.0)
+        else -> "${n}字"
+    }
+
+    private fun panel(ctx: Context, grid: Boolean): android.graphics.drawable.GradientDrawable =
+        Pal.round(Pal.card, ctx.dp(if (grid) 4 else 3).toFloat())
+
+    fun styleCard(ctx: Context, card: View, grid: Boolean) {
+        val g = Pal.round(Pal.bg, ctx.dp(if (grid) 8 else 4).toFloat())
+        g.setStroke(ctx.dp(1), Pal.line)
+        card.background = g
+        card.clipToOutline = true
+    }
+
+    fun bindBook(
+        ctx: Context, card: View, tile: TextView, cover: ImageView, mosaic: LinearLayout, b: Book, grid: Boolean
+    ) {
+        mosaic.visibility = View.GONE
+        styleCard(ctx, card, grid)
+        val bmp = Covers.load(b)
+        if (bmp != null) {
+            cover.setImageBitmap(bmp)
+            cover.visibility = View.VISIBLE
+            tile.visibility = View.GONE
+        } else {
+            cover.visibility = View.GONE
+            tile.visibility = View.VISIBLE
+            val inset = ctx.dp(if (grid) 8 else 3)
+            val lp = tile.layoutParams as FrameLayout.LayoutParams
+            lp.setMargins(inset, inset, inset, inset)
+            tile.layoutParams = lp
+            tile.background = panel(ctx, grid)
+            tile.typeface = android.graphics.Typeface.DEFAULT
+            tile.gravity = Gravity.CENTER
+            tile.setTextColor(if (Prefs.night) 0xFF8E8E8E.toInt() else 0xFF8A8A8A.toInt())
+            tile.textSize = if (grid) 16f else 9f
+            tile.maxLines = if (grid) 5 else 3
+            tile.setLineSpacing(0f, 1.15f)
+            tile.setPadding(ctx.dp(if (grid) 10 else 3), ctx.dp(6), ctx.dp(if (grid) 10 else 3), ctx.dp(6))
+            tile.text = b.title
+        }
+    }
+
+    fun bindFolder(
+        ctx: Context, card: View, tile: TextView, cover: ImageView, mosaic: LinearLayout, f: Folder, grid: Boolean
+    ) {
+        bindMosaic(
+            ctx, card, tile, cover, mosaic,
+            Store.folderBooks(f.id).sortedByDescending { it.folderAt }.take(4), grid
+        )
+    }
+
+    fun bindMosaic(
+        ctx: Context, card: View, tile: TextView, cover: ImageView, mosaic: LinearLayout, books: List<Book>, grid: Boolean
+    ) {
+        styleCard(ctx, card, grid)
+        tile.visibility = View.GONE
+        cover.visibility = View.GONE
+        mosaic.visibility = View.VISIBLE
+        mosaic.removeAllViews()
+        val pad = ctx.dp(if (grid) 6 else 2)
+        mosaic.setPadding(pad, pad, pad, pad)
+        val gap = ctx.dp(if (grid) 3 else 1)
+        for (r in 0..1) {
+            val row = LinearLayout(ctx)
+            row.orientation = LinearLayout.HORIZONTAL
+            mosaic.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
+            for (c in 0..1) {
+                val b = books.getOrNull(r * 2 + c)
+                val cell = FrameLayout(ctx)
+                cell.background = Pal.round(Pal.card, ctx.dp(3).toFloat())
+                cell.clipToOutline = true
+                val lp = LinearLayout.LayoutParams(0, -1, 1f)
+                lp.setMargins(gap, gap, gap, gap)
+                row.addView(cell, lp)
+                if (b != null) {
+                    val bmp = Covers.load(b)
+                    if (bmp != null) {
+                        val iv = ImageView(ctx)
+                        iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                        iv.setImageBitmap(bmp)
+                        cell.addView(iv, FrameLayout.LayoutParams(-1, -1))
+                    } else {
+                        val t = TextView(ctx)
+                        t.text = b.title
+                        t.textSize = if (grid) 8f else 5f
+                        t.maxLines = 4
+                        t.ellipsize = android.text.TextUtils.TruncateAt.END
+                        t.setTextColor(0xFF8A8A8A.toInt())
+                        t.gravity = Gravity.CENTER
+                        t.setPadding(ctx.dp(2), ctx.dp(2), ctx.dp(2), ctx.dp(2))
+                        cell.addView(t, FrameLayout.LayoutParams(-1, -1))
+                    }
+                }
+            }
+        }
+    }
+
+    fun setCheck(check: ImageView, editing: Boolean, on: Boolean) {
+        if (!editing) {
+            check.visibility = View.GONE
+            return
+        }
+        check.visibility = View.VISIBLE
+        check.setBackgroundResource(if (on) R.drawable.sel_on else R.drawable.sel_off)
+        check.setImageResource(R.drawable.ic_check)
+        check.setColorFilter(if (on) 0xFFFFFFFF.toInt() else 0x00FFFFFF)
+    }
+}

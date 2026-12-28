@@ -85,8 +85,11 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     private var sherpa: TtsVoice? = null
     private var useSherpa = false
     private var loadingVoice = false
-    private var plIds: List<String> = emptyList()
-    private var plIndex = -1
+    var plIds: List<String> = emptyList()
+        private set
+    private var plOrder: List<Int> = emptyList()
+    private var plPos = -1
+    val plActive: Boolean get() = plPos >= 0 && plPos < plOrder.size
 
     val overlayShown: Boolean get() = overlay?.shown == true
 
@@ -234,6 +237,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     }
 
     fun open(b: Book, c: BookContent, ch: Int, p: Int) {
+        if (plActive && plCurrentId() != b.id) plStop()
         if (playing) pause()
         val old = content
         if (old != null && old !== c) old.close()
@@ -400,30 +404,82 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         sent = 0
         saveProgress()
         refreshUi()
-        if (plIndex >= 0 && plIndex + 1 < plIds.size) {
-            Toast.makeText(this, "听单:下一本", Toast.LENGTH_SHORT).show()
-            handler.post { playListAt(plIndex + 1) }
+        if (plActive) {
+            handler.post { plNext(true) }
         } else {
-            plIds = emptyList()
-            plIndex = -1
             Toast.makeText(this, "已读完", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    fun plCurrentId(): String? = if (plActive) plIds.getOrNull(plOrder[plPos]) else null
+
+    private fun buildOrder(start: Int) {
+        val idx = plIds.indices.toList()
+        if (Prefs.plMode == 1) {
+            plOrder = listOf(start) + idx.filter { it != start }.shuffled()
+            plPos = 0
+        } else {
+            plOrder = idx
+            plPos = start
+        }
+    }
+
+    private fun plStop() {
+        plIds = emptyList()
+        plOrder = emptyList()
+        plPos = -1
     }
 
     fun startPlaylist(ids: List<String>, start: Int) {
         if (ids.isEmpty()) return
         plIds = ids
-        playListAt(start.coerceIn(0, ids.size - 1))
+        buildOrder(start.coerceIn(0, ids.size - 1))
+        playPos(plPos)
     }
 
-    fun playListAt(i: Int) {
-        val id = plIds.getOrNull(i) ?: return
-        val b = Store.books.firstOrNull { it.id == id }
-        if (b == null) {
-            if (i + 1 < plIds.size) playListAt(i + 1)
+    fun setPlMode(m: Int) {
+        Prefs.plMode = m
+        if (plActive) buildOrder(plOrder[plPos])
+    }
+
+    fun plNext(auto: Boolean = false) {
+        if (!plActive) return
+        if (auto && Prefs.plMode == 2) {
+            playPos(plPos)
             return
         }
-        plIndex = i
+        if (plPos + 1 < plOrder.size) {
+            playPos(plPos + 1)
+        } else {
+            Toast.makeText(this, if (auto) "书单播放完毕" else "已经是最后一本", Toast.LENGTH_SHORT).show()
+            if (auto) plStop()
+        }
+    }
+
+    fun plPrev() {
+        if (!plActive) return
+        playPos(if (plPos > 0) plPos - 1 else plPos)
+    }
+
+    fun queueNext(id: String): Boolean {
+        if (!plActive) return false
+        val n = plIds.size
+        plIds = plIds + id
+        val o = plOrder.toMutableList()
+        o.add(plPos + 1, n)
+        plOrder = o
+        return true
+    }
+
+    private fun playPos(pos: Int) {
+        val idx = plOrder.getOrNull(pos) ?: return
+        val id = plIds.getOrNull(idx)
+        val b = Store.books.firstOrNull { it.id == id }
+        if (b == null) {
+            if (pos + 1 < plOrder.size) playPos(pos + 1) else plStop()
+            return
+        }
+        plPos = pos
         if (playing) pause()
         Thread {
             val c: BookContent? = try {
@@ -436,7 +492,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     c?.close()
                 } else if (c == null) {
                     Toast.makeText(this, "无法打开《" + b.title + "》,已跳过", Toast.LENGTH_SHORT).show()
-                    if (i + 1 < plIds.size) playListAt(i + 1)
+                    if (pos + 1 < plOrder.size) playPos(pos + 1) else plStop()
                 } else {
                     open(b, c, b.chapter, b.para)
                     if (chapter >= c.count - 1 && para >= paras.size - 1) loadChapter(0, 0, 0)

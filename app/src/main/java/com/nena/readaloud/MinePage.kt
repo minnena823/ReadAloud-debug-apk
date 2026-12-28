@@ -127,8 +127,8 @@ class MinePage(
             Prefs.view = 1 - Prefs.view
             onChanged()
         })
-        c2.addView(row("关于", "书声") {
-            AlertDialog.Builder(act).setTitle("书声")
+        c2.addView(row("关于", "书叶集") {
+            AlertDialog.Builder(act).setTitle("书叶集")
                 .setMessage("导入 epub / txt,按句朗读,离线语音库。\n版本 1.6")
                 .setPositiveButton("好", null).show()
         })

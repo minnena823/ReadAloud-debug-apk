@@ -22,7 +22,8 @@ data class Book(
     var extra: LinkedHashMap<String, String> = LinkedHashMap(),
     var sent: Int = 0,
     var cover: String = "",
-    var lastRead: Long = 0
+    var lastRead: Long = 0,
+    var folderAt: Long = 0
 )
 
 data class Bookmark(
@@ -73,7 +74,10 @@ fun androidx.appcompat.app.AlertDialog.Builder.colorItems(onPick: (Int) -> Unit)
     return setAdapter(ad) { _, w -> onPick(w) }
 }
 
-class Playlist(val id: String, var name: String, val items: MutableList<String> = ArrayList())
+class Playlist(
+    val id: String, var name: String, val items: MutableList<String> = ArrayList(),
+    var showAuthor: Boolean = true, var showCp: Boolean = false, var grid: Boolean = false
+)
 
 class Stats {
     val dailyMs = LinkedHashMap<String, Long>()
@@ -135,7 +139,7 @@ object Store {
                         author = j.optString("author"), cp = j.optString("cp"),
                         words = j.optLong("words", -1), chCount = j.optInt("chCount"),
                         modified = j.optLong("modified", j.optLong("added")), tags = tags, extra = extra,
-                        sent = j.optInt("sent"), cover = j.optString("cover"), lastRead = j.optLong("lastRead")
+                        sent = j.optInt("sent"), cover = j.optString("cover"), lastRead = j.optLong("lastRead"), folderAt = j.optLong("folderAt")
                     )
                 )
             }
@@ -154,7 +158,12 @@ object Store {
                 val j = pa.getJSONObject(i)
                 val items = ArrayList<String>()
                 j.optJSONArray("items")?.let { ia -> for (k in 0 until ia.length()) items.add(ia.getString(k)) }
-                playlists.add(Playlist(j.getString("id"), j.getString("name"), items))
+                playlists.add(
+                    Playlist(
+                        j.getString("id"), j.getString("name"), items,
+                        j.optBoolean("showAuthor", true), j.optBoolean("showCp", false), j.optBoolean("grid", false)
+                    )
+                )
             }
             val so = o.optJSONObject("stats")
             if (so != null) {
@@ -185,7 +194,7 @@ object Store {
                 ba.put(
                     JSONObject().put("id", b.id).put("title", b.title).put("file", b.file).put("type", b.type)
                         .put("folderId", b.folderId ?: JSONObject.NULL).put("favorite", b.favorite)
-                        .put("chapter", b.chapter).put("para", b.para).put("sent", b.sent).put("cover", b.cover).put("lastRead", b.lastRead).put("added", b.added)
+                        .put("chapter", b.chapter).put("para", b.para).put("sent", b.sent).put("cover", b.cover).put("lastRead", b.lastRead).put("folderAt", b.folderAt).put("added", b.added)
                         .put("author", b.author).put("cp", b.cp).put("words", b.words).put("chCount", b.chCount)
                         .put("modified", b.modified).put("tags", JSONArray(b.tags))
                         .put("extra", JSONObject().also { eo -> for ((k, v) in b.extra) eo.put(k, v) })
@@ -206,7 +215,8 @@ object Store {
             )
             val pa = JSONArray()
             for (p in playlists) {
-                pa.put(JSONObject().put("id", p.id).put("name", p.name).put("items", JSONArray(p.items)))
+                pa.put(JSONObject().put("id", p.id).put("name", p.name).put("items", JSONArray(p.items))
+                        .put("showAuthor", p.showAuthor).put("showCp", p.showCp).put("grid", p.grid))
             }
             o.put("playlists", pa)
             val tmp = File(file.parentFile, "library.json.tmp")
@@ -217,6 +227,24 @@ object Store {
     }
 
     fun fileOf(b: Book): File = File(booksDir, b.file)
+
+    fun moveToFolder(b: Book, fid: String?) {
+        b.folderId = fid
+        b.folderAt = if (fid == null) 0L else System.currentTimeMillis()
+    }
+
+    fun folderBooks(fid: String): List<Book> = books.filter { it.folderId == fid }
+
+    fun deleteBook(b: Book) {
+        val s = SpeakService.instance
+        if (s != null && s.book?.id == b.id) s.pause()
+        fileOf(b).delete()
+        if (b.cover.isNotEmpty()) File(coversDir, b.cover).delete()
+        Covers.invalidate(b.id)
+        books.remove(b)
+        bookmarks.removeAll { it.bookId == b.id }
+        for (p in playlists) p.items.removeAll { it == b.id }
+    }
 
     fun addBook(b: Book): Book {
         val len = fileOf(b).length()
@@ -263,6 +291,9 @@ object Prefs {
     fun sid(k: String): Int = sp.getInt("sid_$k", 0)
     fun setSid(k: String, v: Int) { sp.edit().putInt("sid_$k", v).apply() }
 
+    var plMode: Int
+        get() = sp.getInt("plMode", 0)
+        set(v) { sp.edit().putInt("plMode", v).apply() }
     var coverScanned: Boolean
         get() = sp.getBoolean("coverScan2", false)
         set(v) { sp.edit().putBoolean("coverScan2", v).apply() }
