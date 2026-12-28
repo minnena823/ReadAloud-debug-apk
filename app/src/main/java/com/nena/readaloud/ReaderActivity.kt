@@ -644,6 +644,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private fun toggleOverlay() {
         val s = svc ?: return
         if (s.overlayShown) {
+            Prefs.overlay = false
             s.setOverlay(false)
             return
         }
@@ -653,6 +654,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             return
         }
         ensureStarted()
+        Prefs.overlay = true
         s.setOverlay(true)
     }
 

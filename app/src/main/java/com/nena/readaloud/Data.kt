@@ -36,7 +36,10 @@ object BM {
     val names = arrayOf("● 红色", "● 橙色", "● 黄色", "● 绿色", "● 蓝色", "● 紫色")
 }
 
+class Playlist(val id: String, var name: String, val items: MutableList<String> = ArrayList())
+
 class Stats {
+    val dailyMs = LinkedHashMap<String, Long>()
     var readChars = 0L
     var listenMs = 0L
     val days = LinkedHashSet<String>()
@@ -49,6 +52,9 @@ object Store {
     val books = ArrayList<Book>()
     val bookmarks = ArrayList<Bookmark>()
     val stats = Stats()
+    val playlists = ArrayList<Playlist>()
+
+    fun todayKey(): String = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
 
     fun touchDay() {
         stats.days.add(java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()))
@@ -59,7 +65,7 @@ object Store {
         booksDir = File(ctx.filesDir, "books")
         booksDir.mkdirs()
         file = File(ctx.filesDir, "library.json")
-        folders.clear(); books.clear(); bookmarks.clear()
+        folders.clear(); books.clear(); bookmarks.clear(); playlists.clear()
         if (!file.exists()) return
         try {
             val o = JSONObject(file.readText())
@@ -103,10 +109,24 @@ object Store {
                     )
                 )
             }
+            val pa = o.optJSONArray("playlists") ?: JSONArray()
+            for (i in 0 until pa.length()) {
+                val j = pa.getJSONObject(i)
+                val items = ArrayList<String>()
+                j.optJSONArray("items")?.let { ia -> for (k in 0 until ia.length()) items.add(ia.getString(k)) }
+                playlists.add(Playlist(j.getString("id"), j.getString("name"), items))
+            }
             val so = o.optJSONObject("stats")
             if (so != null) {
                 stats.readChars = so.optLong("readChars")
                 stats.listenMs = so.optLong("listenMs")
+                so.optJSONObject("daily")?.let { dj ->
+                    val ki = dj.keys()
+                    while (ki.hasNext()) {
+                        val k = ki.next()
+                        stats.dailyMs[k] = dj.optLong(k)
+                    }
+                }
                 val da = so.optJSONArray("days") ?: JSONArray()
                 for (i in 0 until da.length()) stats.days.add(da.getString(i))
             }
@@ -142,7 +162,13 @@ object Store {
             o.put(
                 "stats", JSONObject().put("readChars", stats.readChars).put("listenMs", stats.listenMs)
                     .put("days", JSONArray(stats.days.toList()))
+                    .put("daily", JSONObject().also { dj -> for ((k, v) in stats.dailyMs) dj.put(k, v) })
             )
+            val pa = JSONArray()
+            for (p in playlists) {
+                pa.put(JSONObject().put("id", p.id).put("name", p.name).put("items", JSONArray(p.items)))
+            }
+            o.put("playlists", pa)
             val tmp = File(file.parentFile, "library.json.tmp")
             tmp.writeText(o.toString())
             if (!tmp.renameTo(file)) file.writeText(o.toString())
@@ -197,6 +223,9 @@ object Prefs {
     fun sid(k: String): Int = sp.getInt("sid_$k", 0)
     fun setSid(k: String, v: Int) { sp.edit().putInt("sid_$k", v).apply() }
 
+    var overlay: Boolean
+        get() = sp.getBoolean("overlay", false)
+        set(v) { sp.edit().putBoolean("overlay", v).apply() }
     var night: Boolean
         get() = sp.getBoolean("night", false)
         set(v) { sp.edit().putBoolean("night", v).apply() }

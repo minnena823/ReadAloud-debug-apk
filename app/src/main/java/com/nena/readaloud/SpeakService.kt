@@ -38,6 +38,8 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         const val A_NEXT = "next"
         const val A_PREV = "prev"
         const val A_STOP = "stop"
+        const val A_OVERLAY = "overlay"
+        const val A_PLAYLIST = "playlist"
         var instance: SpeakService? = null
     }
 
@@ -83,12 +85,17 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     private var sherpa: TtsVoice? = null
     private var useSherpa = false
     private var loadingVoice = false
+    private var plIds: List<String> = emptyList()
+    private var plIndex = -1
 
     val overlayShown: Boolean get() = overlay?.shown == true
 
     private fun flushListen() {
         if (playStart > 0L) {
-            Store.stats.listenMs += SystemClock.elapsedRealtime() - playStart
+            val dt = SystemClock.elapsedRealtime() - playStart
+            Store.stats.listenMs += dt
+            val k = Store.todayKey()
+            Store.stats.dailyMs[k] = (Store.stats.dailyMs[k] ?: 0L) + dt
             playStart = 0L
         }
     }
@@ -162,6 +169,11 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             A_NEXT -> stepSent(1)
             A_PREV -> stepSent(-1)
             A_STOP -> stopAll()
+            A_OVERLAY -> setOverlay(Prefs.overlay)
+            A_PLAYLIST -> startPlaylist(
+                intent?.getStringArrayExtra("ids")?.toList() ?: emptyList(), intent?.getIntExtra("start", 0) ?: 0
+            )
+            A_START -> if (Prefs.overlay && Settings.canDrawOverlays(this) && !overlayShown) setOverlay(true)
         }
         return START_NOT_STICKY
     }
@@ -387,8 +399,68 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         para = maxOf(0, paras.size - 1)
         sent = 0
         saveProgress()
-        Toast.makeText(this, "已读完", Toast.LENGTH_SHORT).show()
         refreshUi()
+        if (plIndex >= 0 && plIndex + 1 < plIds.size) {
+            Toast.makeText(this, "听单:下一本", Toast.LENGTH_SHORT).show()
+            handler.post { playListAt(plIndex + 1) }
+        } else {
+            plIds = emptyList()
+            plIndex = -1
+            Toast.makeText(this, "已读完", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun startPlaylist(ids: List<String>, start: Int) {
+        if (ids.isEmpty()) return
+        plIds = ids
+        playListAt(start.coerceIn(0, ids.size - 1))
+    }
+
+    fun playListAt(i: Int) {
+        val id = plIds.getOrNull(i) ?: return
+        val b = Store.books.firstOrNull { it.id == id }
+        if (b == null) {
+            if (i + 1 < plIds.size) playListAt(i + 1)
+            return
+        }
+        plIndex = i
+        if (playing) pause()
+        Thread {
+            val c: BookContent? = try {
+                if (b.type == "epub") EpubContent(Store.fileOf(b)) else TxtContent(Store.fileOf(b), b.title)
+            } catch (e: Exception) {
+                null
+            }
+            handler.post {
+                if (instance == null) {
+                    c?.close()
+                } else if (c == null) {
+                    Toast.makeText(this, "无法打开《" + b.title + "》,已跳过", Toast.LENGTH_SHORT).show()
+                    if (i + 1 < plIds.size) playListAt(i + 1)
+                } else {
+                    open(b, c, b.chapter, b.para)
+                    if (chapter >= c.count - 1 && para >= paras.size - 1) loadChapter(0, 0, 0)
+                    play()
+                }
+            }
+        }.start()
+    }
+
+    fun toggleFavorite(): Boolean {
+        val b = book ?: return false
+        b.favorite = !b.favorite
+        Store.save()
+        return b.favorite
+    }
+
+    fun openReader() {
+        val b = book
+        val i = if (b != null) Intent(this, ReaderActivity::class.java).putExtra("id", b.id) else Intent(this, MainActivity::class.java)
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        try {
+            startActivity(i)
+        } catch (e: Exception) {
+        }
     }
 
     private fun settle(): Boolean {

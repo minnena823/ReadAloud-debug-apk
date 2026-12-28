@@ -21,6 +21,14 @@
         android:title="按作者 / CP / 标签筛选"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_playlist"
+        android:title="听单"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_overlay"
+        android:title="悬浮窗(桌面小图标) 开/关"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_night"
         android:title="夜间模式 开/关"
         app:showAsAction="never" />

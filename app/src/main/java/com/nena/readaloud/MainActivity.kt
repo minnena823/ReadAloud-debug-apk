@@ -4,6 +4,8 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.Menu
@@ -166,7 +168,7 @@ class MainActivity : AppCompatActivity() {
                     h.title.text = b.title
                     val folder = Store.folders.firstOrNull { it.id == b.folderId }
                     h.sub.text = if (grid) {
-                        progressText(b)
+                        listOf(progressText(b), wanZi(b.words)).filter { it.isNotEmpty() }.joinToString(" · ")
                     } else {
                         listOf(
                             b.type.uppercase(), progressText(b), wanZi(b.words), b.author, b.cp,
@@ -301,14 +303,25 @@ class MainActivity : AppCompatActivity() {
         tabs.addTab(tabs.newTab().setText("书架"))
         tabs.addTab(tabs.newTab().setText("收藏"))
         tabs.addTab(tabs.newTab().setText("书签"))
+        tabs.addTab(tabs.newTab().setText("听单"))
+        tabs.addTab(tabs.newTab().setText("我的"))
         tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(t: TabLayout.Tab) {
+                if (t.position >= 3) {
+                    startActivity(Intent(this@MainActivity, if (t.position == 3) PlaylistActivity::class.java else StatsActivity::class.java))
+                    tabs.getTabAt(tab)?.select()
+                    return
+                }
                 tab = t.position
                 rebuild()
             }
 
             override fun onTabUnselected(t: TabLayout.Tab) {}
-            override fun onTabReselected(t: TabLayout.Tab) {}
+            override fun onTabReselected(t: TabLayout.Tab) {
+                if (t.position >= 3) {
+                    startActivity(Intent(this@MainActivity, if (t.position == 3) PlaylistActivity::class.java else StatsActivity::class.java))
+                }
+            }
         })
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -396,7 +409,9 @@ class MainActivity : AppCompatActivity() {
                 rebuild()
             }
             R.id.action_filter -> filterDialog()
-            R.id.action_me -> statsDialog()
+            R.id.action_me -> startActivity(Intent(this, StatsActivity::class.java))
+            R.id.action_playlist -> startActivity(Intent(this, PlaylistActivity::class.java))
+            R.id.action_overlay -> toggleOverlayPref()
             R.id.action_night -> {
                 Prefs.night = !Prefs.night
                 rebuild()
@@ -496,6 +511,23 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.title = if (tab == 0 && cur != null) cur!!.name else "阅读听书"
         val kinds = arrayOf("", "标签", "作者", "CP")
         supportActionBar?.subtitle = if (filterKind != 0) "筛选 " + kinds[filterKind] + ":" + filterVal + "(返回键取消)" else null
+    }
+
+    private fun toggleOverlayPref() {
+        if (!Prefs.overlay) {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "请先允许「显示在其他应用上层」,再回来点一次", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                return
+            }
+            Prefs.overlay = true
+        } else {
+            Prefs.overlay = false
+        }
+        ContextCompat.startForegroundService(
+            this, Intent(this, SpeakService::class.java).setAction(SpeakService.A_OVERLAY)
+        )
+        Toast.makeText(this, if (Prefs.overlay) "悬浮窗已开启" else "悬浮窗已关闭", Toast.LENGTH_SHORT).show()
     }
 
     private fun applyPal() {
