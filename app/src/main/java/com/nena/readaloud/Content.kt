@@ -12,6 +12,49 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipFile
 
+const val AUTO_CHUNK = 6000
+const val MAX_CHAPTER = 30000
+
+fun breakLong(lines: List<String>): List<String> {
+    val out = ArrayList<String>()
+    for (l in lines) {
+        if (l.length <= 1500) {
+            out.add(l)
+            continue
+        }
+        val sb = StringBuilder()
+        for (r in Sent.ranges(l)) {
+            val piece = l.substring(r.first, r.last + 1)
+            if (sb.isNotEmpty() && sb.length + piece.length > 900) {
+                out.add(sb.toString().trim())
+                sb.setLength(0)
+            }
+            sb.append(piece)
+        }
+        if (sb.isNotEmpty()) out.add(sb.toString().trim())
+    }
+    return out.filter { it.isNotEmpty() }
+}
+
+fun chunkLines(lines: List<String>, target: Int = AUTO_CHUNK): List<List<String>> {
+    val out = ArrayList<List<String>>()
+    var buf = ArrayList<String>()
+    var size = 0
+    for (l in lines) {
+        buf.add(l)
+        size += l.length
+        if (size >= target) {
+            out.add(buf)
+            buf = ArrayList()
+            size = 0
+        }
+    }
+    if (buf.isNotEmpty()) {
+        if (out.isNotEmpty() && size < target / 3) out[out.size - 1] = out[out.size - 1] + buf else out.add(buf)
+    }
+    return out
+}
+
 abstract class BookContent : Closeable {
     abstract val title: String
     abstract val titles: List<String>
@@ -136,9 +179,11 @@ class TxtContent(file: File, fallback: String) : BookContent() {
 
     init {
         val text = TextDecode.decode(file.readBytes())
-        val lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
-            .map { it.trim { c -> c.isWhitespace() || c == '\u3000' || c == '\uFEFF' } }
-            .filter { it.isNotEmpty() }
+        val lines = breakLong(
+            text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+                .map { it.trim { c -> c.isWhitespace() || c == '\u3000' || c == '\uFEFF' } }
+                .filter { it.isNotEmpty() }
+        )
         val head = Regex(
             "^(第[零〇一二三四五六七八九十百千万0-9０-９]+[章节節回卷部篇集話话幕巻].{0,30}" +
                 "|(序章|终章|終章|楔子|尾声|尾聲|番外|后记|後記|前言|あとがき|プロローグ|エピローグ).{0,20}" +
@@ -166,27 +211,24 @@ class TxtContent(file: File, fallback: String) : BookContent() {
             p.add(cur)
         }
         if (found >= 2) {
-            titles.addAll(t)
-            chapters.addAll(p)
-        } else {
-            var buf = ArrayList<String>()
-            var n = 0
-            var size = 0
-            for (l in lines) {
-                buf.add(l)
-                size += l.length
-                if (size >= 6000) {
-                    n++
-                    titles.add("第${n}部分")
-                    chapters.add(buf)
-                    buf = ArrayList()
-                    size = 0
+            for ((k, ch) in p.withIndex()) {
+                val len = ch.sumOf { it.length }
+                if (len > MAX_CHAPTER) {
+                    val parts = chunkLines(ch)
+                    for ((j, part) in parts.withIndex()) {
+                        titles.add(t[k] + " · " + (j + 1))
+                        chapters.add(part)
+                    }
+                } else {
+                    titles.add(t[k])
+                    chapters.add(ch)
                 }
             }
-            if (buf.isNotEmpty()) {
-                n++
-                titles.add(if (n == 1) fallback else "第${n}部分")
-                chapters.add(buf)
+        } else {
+            val parts = chunkLines(lines)
+            for ((j, part) in parts.withIndex()) {
+                titles.add(if (parts.size == 1) fallback else "第${j + 1}部分")
+                chapters.add(part)
             }
         }
         if (chapters.isEmpty()) {
@@ -203,9 +245,13 @@ class EpubContent(file: File) : BookContent() {
     private val zip = ZipFile(file)
     override var title: String = file.nameWithoutExtension
     override var author: String = ""
+    private var coverPath: String? = null
     override val titles = ArrayList<String>()
     private val paths = ArrayList<String>()
     private val cache = HashMap<Int, List<String>>()
+    private val entryPath = ArrayList<Int>()
+    private val entryPart = ArrayList<Int>()
+    private val splits = HashMap<Int, List<List<String>>>()
 
     @Synchronized
     private fun readText(path: String): String? {
@@ -246,6 +292,7 @@ class EpubContent(file: File) : BookContent() {
         var inTitle = false
         var gotTitle = false
         var inCreator = false
+        var coverMetaId: String? = null
         while (ev != XmlPullParser.END_DOCUMENT) {
             if (ev == XmlPullParser.START_TAG) {
                 val n = xp.name.substringAfter(':').lowercase()
@@ -258,6 +305,8 @@ class EpubContent(file: File) : BookContent() {
                 } else if (n == "itemref") {
                     val r = xp.getAttributeValue(null, "idref")
                     if (r != null) spine.add(r)
+                } else if (n == "meta") {
+                    if (xp.getAttributeValue(null, "name") == "cover") coverMetaId = xp.getAttributeValue(null, "content")
                 } else if (n == "title" && !gotTitle) {
                     inTitle = true
                 } else if (n == "creator" && author.isEmpty()) {
@@ -281,6 +330,13 @@ class EpubContent(file: File) : BookContent() {
             }
             ev = xp.next()
         }
+
+        val cid = coverMetaId?.takeIf { hrefs.containsKey(it) }
+            ?: ids.firstOrNull { (props[it] ?: "").split(' ').contains("cover-image") }
+            ?: ids.firstOrNull {
+                (types[it] ?: "").startsWith("image/") && (it.contains("cover", true) || (hrefs[it] ?: "").contains("cover", true))
+            }
+        if (cid != null && !(hrefs[cid] ?: "").isEmpty()) coverPath = resolve(hrefs[cid] ?: "")
 
         val toc = HashMap<String, String>()
         for (id in ids) {
@@ -325,17 +381,47 @@ class EpubContent(file: File) : BookContent() {
                     if (m != null) t = cleanText(m.groupValues[1])
                 }
             }
-            titles.add(if (t.isEmpty()) "第${i + 1}节" else t)
+            val sz = (zip.getEntry(p) ?: zip.getEntry(Uri.decode(p)))?.size ?: 0L
+            var parts: List<List<String>>? = null
+            if (sz > 100000L) {
+                val all = breakLong(htmlToParagraphs(readText(p) ?: ""))
+                if (all.sumOf { it.length } > MAX_CHAPTER) parts = chunkLines(all)
+            }
+            if (parts != null && parts.size > 1) {
+                splits[i] = parts
+                for (k in parts.indices) {
+                    entryPath.add(i)
+                    entryPart.add(k)
+                    titles.add(if (t.isEmpty()) "第${k + 1}部分" else t + " · " + (k + 1))
+                }
+            } else {
+                entryPath.add(i)
+                entryPart.add(-1)
+                titles.add(if (t.isEmpty()) "第${i + 1}节" else t)
+            }
         }
         if (paths.isEmpty()) throw IllegalStateException("EPUB 没有可读章节")
+    }
+
+    @Synchronized
+    fun coverBytes(): ByteArray? {
+        val p = coverPath ?: return null
+        val e = zip.getEntry(p) ?: zip.getEntry(Uri.decode(p)) ?: return null
+        return try {
+            zip.getInputStream(e).use { it.readBytes() }
+        } catch (x: Exception) {
+            null
+        }
     }
 
     @Synchronized
     override fun paragraphs(i: Int): List<String> {
         val c = cache[i]
         if (c != null) return c
-        val h = readText(paths[i]) ?: ""
-        val r = htmlToParagraphs(h)
+        val part = entryPart[i]
+        if (part >= 0) return splits[entryPath[i]]?.getOrNull(part) ?: emptyList()
+        val h = readText(paths[entryPath[i]]) ?: ""
+        val r = breakLong(htmlToParagraphs(h))
         if (cache.size > 4) cache.clear()
         cache[i] = r
         return r

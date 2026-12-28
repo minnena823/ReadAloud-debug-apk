@@ -1,7 +1,10 @@
 package com.nena.readaloud
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -10,40 +13,44 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
-import android.provider.Settings
+import android.text.Spannable
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
+import android.view.ActionMode
+import android.view.GestureDetector
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.BaseAdapter
-import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.ImageButton
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Spinner
 import android.widget.TextView
+import android.widget.CheckBox
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.tabs.TabLayout
+import java.io.File
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private lateinit var book: Book
@@ -53,20 +60,32 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private var bound = false
     private var jumpCh = -1
     private var jumpPara = -1
-    private var lastScrolled = -1
+    private var pendingPlain = -1
     private var menuShown = false
-    private var pinned = false
-    private lateinit var list: RecyclerView
-    private lateinit var playBtn: ImageButton
-    private lateinit var toolbar: Toolbar
+    private var voiceMode = false
+    private var radialShown = false
+    private var selActive = false
+
+    private lateinit var scroll: ScrollView
+    private lateinit var txt: TextView
     private lateinit var rootView: View
-    private lateinit var topBar: View
-    private lateinit var playBar: View
+    private lateinit var topBar: LinearLayout
     private lateinit var menuPanel: LinearLayout
     private lateinit var seekCh: SeekBar
     private lateinit var tvChInfo: TextView
     private lateinit var fab: TextView
-    private val adapter = ParaAdapter()
+    private lateinit var voiceLayer: FrameLayout
+
+    private var spannable: Spannable? = null
+    private var ps = IntArray(0)
+    private var ds = IntArray(0)
+    private var curSpan: BackgroundColorSpan? = null
+    private val annSpans = ArrayList<Any>()
+    private val rates = floatArrayOf(1.0f, 1.2f, 1.5f, 1.8f, 2.0f, 0.8f)
+
+    private val pickFont = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importFont(uri)
+    }
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -79,89 +98,254 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         }
     }
 
-    class VH(val tv: TextView) : RecyclerView.ViewHolder(tv) {
-        var tx = 0f
-        var ty = 0f
-    }
-
     private fun indentStr(): String = if (Prefs.indent) "\u3000\u3000" else ""
 
-    inner class ParaAdapter : RecyclerView.Adapter<VH>() {
-        var data: List<String> = emptyList()
-        var current = -1
-        var curSent = 0
+    // ---------- text model ----------
+    private fun paras(): List<String> = svc?.paras ?: emptyList()
 
-        fun submit(d: List<String>, cur: Int, s: Int) {
-            data = d
-            current = cur
-            curSent = s
-            notifyDataSetChanged()
+    private fun paraOfPlain(pl: Int): Int {
+        if (ps.isEmpty()) return 0
+        var lo = 0
+        var hi = ps.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (ps[mid] <= pl) lo = mid else hi = mid - 1
         }
-
-        fun markCurrent(c: Int, s: Int) {
-            val old = current
-            current = c
-            curSent = s
-            if (old in data.indices) notifyItemChanged(old)
-            if (c in data.indices) notifyItemChanged(c)
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val tv = TextView(parent.context)
-            tv.layoutParams = RecyclerView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-            tv.setPadding(dp(18), dp(6), dp(18), dp(6))
-            val vh = VH(tv)
-            tv.setOnTouchListener { _, e ->
-                vh.tx = e.x
-                vh.ty = e.y
-                false
-            }
-            return vh
-        }
-
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val th = Themes.cur()
-            val tv = holder.tv
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.font.toFloat())
-            tv.setTextColor(th.fg)
-            tv.setLineSpacing(0f, Prefs.lineSp)
-            tv.setBackgroundColor(0)
-            val ind = indentStr()
-            val raw = data[position]
-            if (position == current) {
-                val sp = SpannableString(ind + raw)
-                val rs = Sent.ranges(raw)
-                val r = rs.getOrNull(curSent.coerceIn(0, rs.size - 1))
-                if (r != null && !r.isEmpty()) {
-                    sp.setSpan(
-                        BackgroundColorSpan(th.hl), ind.length + r.first, ind.length + r.last + 1,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-                tv.text = sp
-            } else {
-                tv.text = ind + raw
-            }
-            tv.setOnClickListener {
-                val p = holder.bindingAdapterPosition
-                if (p >= 0) {
-                    val off = try {
-                        tv.getOffsetForPosition(holder.tx, holder.ty) - ind.length
-                    } catch (e: Exception) {
-                        0
-                    }
-                    onTextTap(p, off.coerceAtLeast(0))
-                }
-            }
-        }
-
-        override fun getItemCount(): Int = data.size
+        return lo
     }
 
-    private fun onTextTap(p: Int, off: Int) {
-        val s = svc
-        if (s != null && (s.playing || pinned)) {
-            s.seek(p, Sent.indexAt(adapter.data[p], off))
+    private fun dispOf(pl: Int): Int {
+        if (ps.isEmpty()) return 0
+        val i = paraOfPlain(pl)
+        val len = paras().getOrNull(i)?.length ?: 0
+        return ds[i] + (pl - ps[i]).coerceIn(0, len)
+    }
+
+    private fun plainOfDisp(d: Int): Int {
+        if (ds.isEmpty()) return 0
+        var lo = 0
+        var hi = ds.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (ds[mid] <= d) lo = mid else hi = mid - 1
+        }
+        val len = paras().getOrNull(lo)?.length ?: 0
+        return ps[lo] + (d - ds[lo]).coerceIn(0, len)
+    }
+
+    private fun plainText(a: Int, b: Int): String {
+        val pr = paras()
+        if (pr.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (p in paraOfPlain(a)..paraOfPlain(b)) {
+            val from = (maxOf(a, ps[p]) - ps[p]).coerceIn(0, pr[p].length)
+            val to = (minOf(b, ps[p] + pr[p].length) - ps[p]).coerceIn(from, pr[p].length)
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(pr[p], from, to)
+        }
+        return sb.toString()
+    }
+
+    private fun buildText() {
+        val pr = paras()
+        val ind = indentStr()
+        val b = SpannableStringBuilder()
+        ps = IntArray(pr.size)
+        ds = IntArray(pr.size)
+        var plain = 0
+        for ((i, p) in pr.withIndex()) {
+            ps[i] = plain
+            b.append(ind)
+            ds[i] = b.length
+            b.append(p)
+            b.append('\n')
+            val gs = b.length
+            b.append('\n')
+            b.setSpan(RelativeSizeSpan(0.45f), gs, gs + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            plain += p.length + 1
+        }
+        txt.setText(b, TextView.BufferType.SPANNABLE)
+        spannable = txt.text as? Spannable
+        curSpan = null
+        annSpans.clear()
+        applyAnnotations()
+        markCurrent()
+    }
+
+    private fun applyAnnotations() {
+        val sp = spannable ?: return
+        for (o in annSpans) sp.removeSpan(o)
+        annSpans.clear()
+        val s = svc ?: return
+        if (ps.isEmpty()) return
+        for (m in Store.bookmarks) {
+            if (m.bookId != book.id || m.chapter != s.chapter || m.start < 0 || m.end <= m.start) continue
+            val a = dispOf(m.start)
+            val b = dispOf(m.end)
+            if (b <= a) continue
+            val col = (BM.colors[m.color.coerceIn(0, BM.colors.size - 1)] and 0x00FFFFFF) or 0x66000000
+            val span = BackgroundColorSpan(col)
+            sp.setSpan(span, a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            annSpans.add(span)
+        }
+    }
+
+    private fun markCurrent() {
+        val sp = spannable ?: return
+        curSpan?.let { sp.removeSpan(it) }
+        curSpan = null
+        val s = svc ?: return
+        if (!voiceMode) return
+        val p = s.para
+        if (p !in ps.indices) return
+        val rs = Sent.ranges(s.paras[p])
+        val r = rs.getOrNull(s.sent.coerceIn(0, rs.size - 1)) ?: return
+        if (r.isEmpty()) return
+        val span = BackgroundColorSpan(Themes.cur().hl)
+        sp.setSpan(span, ds[p] + r.first, ds[p] + r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        curSpan = span
+    }
+
+    private fun scrollToDisp(d: Int, margin: Int) {
+        txt.post {
+            val l = txt.layout
+            if (l != null) {
+                val line = l.getLineForOffset(d.coerceIn(0, txt.length()))
+                scroll.scrollTo(0, (l.getLineTop(line) + txt.paddingTop - margin).coerceAtLeast(0))
+            }
+        }
+    }
+
+    private fun ensureVisibleCurrent() {
+        val s = svc ?: return
+        val p = s.para
+        if (p !in ds.indices) return
+        val rs = Sent.ranges(s.paras[p])
+        val r = rs.getOrNull(s.sent.coerceIn(0, rs.size - 1)) ?: return
+        val l = txt.layout ?: return
+        val d = ds[p] + r.first
+        val y = l.getLineTop(l.getLineForOffset(d.coerceIn(0, txt.length()))) + txt.paddingTop
+        if (y < scroll.scrollY + dp(40) || y > scroll.scrollY + scroll.height * 0.7f) {
+            scroll.smoothScrollTo(0, (y - scroll.height / 4).coerceAtLeast(0))
+        }
+    }
+
+    private fun firstLastPara(): Pair<Int, Int> {
+        val l = txt.layout ?: return Pair(0, 0)
+        val top = l.getLineForVertical(scroll.scrollY)
+        val bot = l.getLineForVertical(scroll.scrollY + scroll.height)
+        return Pair(paraOfPlain(plainOfDisp(l.getLineStart(top))), paraOfPlain(plainOfDisp(l.getLineStart(bot))))
+    }
+
+    // ---------- selection ----------
+    private val selCb = object : ActionMode.Callback2() {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            menu.clear()
+            menu.add(0, 1, 0, "书签")
+            menu.add(0, 2, 1, "想法")
+            menu.add(0, 3, 2, "复制")
+            menu.add(0, 4, 3, "划线")
+            selActive = true
+            return true
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            val a = minOf(txt.selectionStart, txt.selectionEnd)
+            val b = maxOf(txt.selectionStart, txt.selectionEnd)
+            if (a < 0 || b <= a) {
+                mode.finish()
+                return true
+            }
+            val pa = plainOfDisp(a)
+            val pb = plainOfDisp(b)
+            when (item.itemId) {
+                1 -> addMark(pa, pb, 0, "")
+                2 -> {
+                    val et = EditText(this@ReaderActivity)
+                    et.hint = "写下你的想法…"
+                    AlertDialog.Builder(this@ReaderActivity).setTitle("想法").setView(et)
+                        .setPositiveButton("保存") { _, _ -> addMark(pa, pb, 1, et.text.toString().trim()) }
+                        .setNegativeButton("取消", null).show()
+                }
+                3 -> {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("text", plainText(pa, pb)))
+                    Toast.makeText(this@ReaderActivity, "已复制", Toast.LENGTH_SHORT).show()
+                }
+                4 -> AlertDialog.Builder(this@ReaderActivity).setTitle("划线颜色").setItems(BM.names) { _, w ->
+                    addMark(pa, pb, w, "")
+                }.show()
+            }
+            mode.finish()
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            selActive = false
+        }
+
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: android.graphics.Rect) {
+            val l = txt.layout
+            if (l == null) {
+                outRect.set(0, 0, view.width, view.height)
+                return
+            }
+            val a = minOf(txt.selectionStart, txt.selectionEnd).coerceAtLeast(0)
+            val b = maxOf(txt.selectionStart, txt.selectionEnd).coerceAtLeast(0)
+            val l1 = l.getLineForOffset(a)
+            val l2 = l.getLineForOffset(b)
+            val top = l.getLineTop(l1) + txt.totalPaddingTop
+            val bottom = l.getLineBottom(l2) + txt.totalPaddingTop
+            val x1 = l.getPrimaryHorizontal(a).toInt() + txt.totalPaddingLeft
+            val x2 = l.getPrimaryHorizontal(b).toInt() + txt.totalPaddingLeft
+            outRect.set(minOf(x1, x2), top, maxOf(x1, x2) + 1, bottom)
+        }
+    }
+
+    private fun addMark(pa: Int, pb: Int, color: Int, memo: String) {
+        val s = svc ?: return
+        val snippet = plainText(pa, pb).replace('\n', ' ').take(40)
+        Store.bookmarks.add(
+            Bookmark(
+                UUID.randomUUID().toString(), book.id, s.chapter, paraOfPlain(pa), snippet,
+                System.currentTimeMillis(), color, memo, pa, pb
+            )
+        )
+        Store.save()
+        applyAnnotations()
+        Toast.makeText(this, if (memo.isEmpty()) "已添加" else "已保存想法", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun jumpMark(m: Bookmark) {
+        pendingPlain = m.start
+        svc?.jump(m.chapter, m.para)
+    }
+
+    private fun updateSelectable() {
+        txt.setTextIsSelectable(!voiceMode)
+        txt.customSelectionActionModeCallback = selCb
+        txt.customInsertionActionModeCallback = null
+    }
+
+    // ---------- gestures ----------
+    private fun onTap(x: Float, y: Float) {
+        val rel = (y - scroll.scrollY) / scroll.height.toFloat()
+        if (radialShown) {
+            collapseRadial()
+            return
+        }
+        if (voiceMode && (rel < 0.33f || rel > 0.67f) && !menuShown) {
+            val d = try {
+                txt.getOffsetForPosition(x, y)
+            } catch (e: Exception) {
+                0
+            }
+            val pl = plainOfDisp(d)
+            val p = paraOfPlain(pl)
+            val pr = paras()
+            if (p in pr.indices) svc?.seek(p, Sent.indexAt(pr[p], pl - ps[p]))
         } else {
             showMenu(!menuShown)
         }
@@ -171,9 +355,90 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         menuShown = show
         topBar.visibility = if (show) View.VISIBLE else View.GONE
         menuPanel.visibility = if (show) View.VISIBLE else View.GONE
+        fab.animate().translationY(if (show) -dp(110).toFloat() else 0f).setDuration(120).start()
         if (show) updateSeek()
     }
 
+    // ---------- voice ----------
+    private fun enterVoice() {
+        voiceMode = true
+        updateSelectable()
+        markCurrent()
+        if (menuShown) showMenu(false)
+        onPlay()
+        onState()
+    }
+
+    private fun exitVoice() {
+        collapseRadial()
+        svc?.pause()
+        voiceMode = false
+        updateSelectable()
+        markCurrent()
+        onState()
+    }
+
+    private fun onFab() {
+        if (!voiceMode) enterVoice() else if (radialShown) collapseRadial() else openRadial()
+    }
+
+    private fun collapseRadial() {
+        radialShown = false
+        voiceLayer.removeAllViews()
+        voiceLayer.visibility = View.GONE
+    }
+
+    private fun circle(label: String, bg: Int, fg: Int, click: (TextView) -> Unit): TextView {
+        val t = TextView(this)
+        t.text = label
+        t.gravity = android.view.Gravity.CENTER
+        t.textSize = if (label.length > 2) 13f else 18f
+        t.setTextColor(fg)
+        t.background = Pal.round(bg, dp(24).toFloat())
+        t.elevation = dp(4).toFloat()
+        t.setOnClickListener { click(t) }
+        return t
+    }
+
+    private fun openRadial() {
+        radialShown = true
+        voiceLayer.removeAllViews()
+        voiceLayer.visibility = View.VISIBLE
+        voiceLayer.setOnClickListener { collapseRadial() }
+        val size = dp(48)
+        val cx = rootView.width - dp(16) - dp(26) + 0f
+        val cy = rootView.height - dp(110) - dp(26) + 0f
+        val r = dp(100).toFloat()
+        val playing = svc?.playing == true
+        val items = ArrayList<TextView>()
+        items.add(circle(if (playing) "⏸" else "▶", 0xFFE53935.toInt(), 0xFFFFFFFF.toInt()) {
+            onPlay()
+            collapseRadial()
+        })
+        items.add(circle("⏮", 0xFFFFFFFF.toInt(), 0xFF222222.toInt()) { svc?.stepSent(-1) })
+        items.add(circle("⏭", 0xFFFFFFFF.toInt(), 0xFF222222.toInt()) { svc?.stepSent(1) })
+        items.add(circle(String.format("%.1fx", Prefs.rate), 0xFFFFFFFF.toInt(), 0xFF222222.toInt()) { t ->
+            var idx = rates.indexOfFirst { abs(it - Prefs.rate) < 0.05f }
+            idx = (idx + 1) % rates.size
+            Prefs.rate = rates[idx]
+            t.text = String.format("%.1fx", Prefs.rate)
+            svc?.applyParams()
+        })
+        items.add(circle("退出", 0xFFFFFFFF.toInt(), 0xFF222222.toInt()) { exitVoice() })
+        val n = items.size
+        for ((i, v) in items.withIndex()) {
+            val deg = 100.0 + 80.0 * i / (n - 1)
+            val rad = Math.toRadians(deg)
+            val x = (cx + cos(rad) * r - size / 2).toInt()
+            val y = (cy - sin(rad) * r - size / 2).toInt()
+            val lp = FrameLayout.LayoutParams(size, size)
+            lp.leftMargin = x.coerceAtLeast(dp(4))
+            lp.topMargin = y.coerceAtLeast(dp(4))
+            voiceLayer.addView(v, lp)
+        }
+    }
+
+    // ---------- lifecycle ----------
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_reader)
@@ -184,41 +449,30 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             return
         }
         book = b
+        book.lastRead = System.currentTimeMillis()
+        Store.save()
         jumpCh = intent.getIntExtra("ch", -1)
         jumpPara = intent.getIntExtra("para", -1)
         rootView = findViewById(R.id.root)
+        scroll = findViewById(R.id.scroll)
+        txt = findViewById(R.id.txt)
         topBar = findViewById(R.id.topBar)
-        playBar = findViewById(R.id.playBar)
         menuPanel = findViewById(R.id.menuPanel)
         seekCh = findViewById(R.id.seekCh)
         tvChInfo = findViewById(R.id.tvChInfo)
         fab = findViewById(R.id.fabListen)
-        toolbar = findViewById(R.id.toolbar)
-        setSupportActionBar(toolbar)
-        supportActionBar?.title = book.title
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        list = findViewById(R.id.paras)
-        list.layoutManager = LinearLayoutManager(this)
-        list.adapter = adapter
-        playBtn = findViewById(R.id.bPlay)
-        playBtn.setOnClickListener { onPlay() }
-        findViewById<View>(R.id.bPrevCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter - 1) } }
-        findViewById<View>(R.id.bNextCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter + 1) } }
-        findViewById<View>(R.id.bPrevP).setOnClickListener { svc?.stepSent(-1) }
-        findViewById<View>(R.id.bNextP).setOnClickListener { svc?.stepSent(1) }
+        voiceLayer = findViewById(R.id.voiceLayer)
+        findViewById<TextView>(R.id.tvTitle).text = book.title
+        findViewById<View>(R.id.bBack).setOnClickListener { finish() }
+        findViewById<View>(R.id.bSearch).setOnClickListener { showSearch() }
+        findViewById<View>(R.id.bMark).setOnClickListener { showSheet(2) }
         findViewById<View>(R.id.tvPrevCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter - 1) } }
         findViewById<View>(R.id.tvNextCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter + 1) } }
         findViewById<View>(R.id.bToc).setOnClickListener { showSheet(0) }
         findViewById<View>(R.id.bBright).setOnClickListener { showBrightness() }
         findViewById<View>(R.id.bNight).setOnClickListener { toggleNight() }
-        findViewById<View>(R.id.bSettings).setOnClickListener { showSettings() }
+        findViewById<View>(R.id.bSettings).setOnClickListener { openSettings() }
         fab.setOnClickListener { onFab() }
-        fab.setOnLongClickListener {
-            pinned = false
-            svc?.pause()
-            onState()
-            true
-        }
         seekCh.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                 if (fromUser) tvChInfo.text = chInfo(p)
@@ -229,8 +483,41 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                 if (sb != null) svc?.gotoChapter(sb.progress)
             }
         })
+        val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                onTap(e.x, e.y)
+                return true
+            }
+
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (e1 == null || selActive) return false
+                val dx = e2.x - e1.x
+                if (abs(vx) > 900 && abs(dx) > dp(90) && abs(vx) > 1.6f * abs(vy) && abs(dx) > 1.6f * abs(e2.y - e1.y)) {
+                    svc?.let { if (dx < 0) it.gotoChapter(it.chapter + 1) else it.gotoChapter(it.chapter - 1) }
+                    return true
+                }
+                return false
+            }
+        })
+        txt.setOnTouchListener { _, e ->
+            gd.onTouchEvent(e)
+            false
+        }
+        updateSelectable()
         applyTheme()
         applyBright()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (radialShown) {
+                    collapseRadial()
+                } else if (menuShown) {
+                    showMenu(false)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
         bound = bindService(Intent(this, SpeakService::class.java), conn, BIND_AUTO_CREATE)
         Thread {
             try {
@@ -257,6 +544,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val c = content ?: return
         attached = true
         s.listener = this
+        if (book.chCount != c.count) {
+            book.chCount = c.count
+            Store.save()
+        }
         val existing = s.content
         if (s.book?.id != book.id || existing == null) {
             s.open(book, c, book.chapter, book.para)
@@ -285,55 +576,113 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     override fun onChapter() {
         val s = svc ?: return
-        val c = s.content ?: return
-        adapter.submit(s.paras, s.para, s.sent)
-        toolbar.subtitle = c.titles.getOrNull(s.chapter) ?: ""
-        lastScrolled = s.para
-        scrollTo(s.para)
+        s.content ?: return
+        buildText()
+        if (pendingPlain >= 0) {
+            scrollToDisp(dispOf(pendingPlain), dp(90))
+            pendingPlain = -1
+        } else if (s.para in ds.indices) {
+            scrollToDisp(ds[s.para], dp(60))
+        } else {
+            scroll.scrollTo(0, 0)
+        }
         if (menuShown) updateSeek()
         if (s.paras.isEmpty()) Toast.makeText(this, "本章没有文字内容", Toast.LENGTH_SHORT).show()
     }
 
     override fun onPosition() {
-        val s = svc ?: return
-        adapter.markCurrent(s.para, s.sent)
-        if (s.para != lastScrolled) {
-            lastScrolled = s.para
-            scrollTo(s.para)
-        }
+        markCurrent()
+        if (voiceMode) ensureVisibleCurrent()
     }
 
     override fun onState() {
         val playing = svc?.playing == true
-        playBtn.setImageResource(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
-        playBar.visibility = if (playing || pinned) View.VISIBLE else View.GONE
-        fab.text = if (playing) "停" else "听"
+        if (playing && !voiceMode) {
+            voiceMode = true
+            updateSelectable()
+            markCurrent()
+        }
+        fab.text = if (!voiceMode) "听" else if (playing) "⏸" else "▶"
     }
 
-    private fun scrollTo(p: Int) {
-        if (p < 0) return
-        (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(p, dp(60))
+    private fun onPlay() {
+        val s = svc ?: return
+        if (s.playing) {
+            s.pause()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        ContextCompat.startForegroundService(
+            this, Intent(this, SpeakService::class.java).setAction(SpeakService.A_START)
+        )
+        s.play()
     }
 
+    // ---------- theme & settings ----------
     private fun tint(v: View, color: Int) {
         if (v is TextView) v.setTextColor(color)
         if (v is ViewGroup) for (i in 0 until v.childCount) tint(v.getChildAt(i), color)
     }
 
+    private fun applyStyle() {
+        val th = Themes.cur()
+        txt.typeface = Fonts.typeface(this)
+        txt.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.font.toFloat())
+        txt.setLineSpacing(0f, Prefs.lineSp)
+        txt.setTextColor(th.fg)
+        txt.highlightColor = (th.hl and 0x00FFFFFF) or 0x88000000.toInt()
+    }
+
     private fun applyTheme() {
         val th = Themes.cur()
-        rootView.setBackgroundColor(th.bg)
-        list.setBackgroundColor(th.bg)
         val night = Prefs.night
-        menuPanel.setBackgroundColor(if (night) 0xFF1E1E1E.toInt() else 0xFFF7F7F7.toInt())
-        tint(menuPanel, if (night) 0xFFCCCCCC.toInt() else 0xFF333333.toInt())
+        rootView.setBackgroundColor(th.bg)
+        scroll.setBackgroundColor(th.bg)
+        val pb = if (night) 0xFF1E1E1E.toInt() else 0xFFF7F7F7.toInt()
+        val pf = if (night) 0xFFCCCCCC.toInt() else 0xFF333333.toInt()
+        menuPanel.setBackgroundColor(pb)
+        topBar.setBackgroundColor(pb)
+        tint(menuPanel, pf)
+        tint(topBar, pf)
         findViewById<TextView>(R.id.bNight).text = if (night) "☀\n日间" else "☾\n夜间"
-        adapter.notifyDataSetChanged()
+        applyStyle()
+    }
+
+    private fun rebuildKeepPos() {
+        val first = firstLastPara().first
+        applyTheme()
+        buildText()
+        if (first in ds.indices) scrollToDisp(ds[first], dp(40))
     }
 
     private fun toggleNight() {
         Prefs.night = !Prefs.night
-        applyTheme()
+        rebuildKeepPos()
+    }
+
+    private fun openSettings() {
+        SettingsUi.show(this, { rebuildKeepPos() }, { pickFont.launch(arrayOf("*/*")) })
+    }
+
+    private fun importFont(uri: Uri) {
+        try {
+            val name = Importer.displayName(this, uri)
+            val dir = File(filesDir, "fonts")
+            dir.mkdirs()
+            val dest = File(dir, name)
+            contentResolver.openInputStream(uri)?.use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+            Typeface.createFromFile(dest)
+            Prefs.fontFile = name
+            Prefs.fontIdx = Fonts.names.size
+            rebuildKeepPos()
+            Toast.makeText(this, "字体已导入", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "字体导入失败", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun applyBright() {
@@ -372,97 +721,6 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         box.addView(cb)
         box.addView(sb)
         AlertDialog.Builder(this).setTitle("亮度").setView(box).setPositiveButton("完成", null).show()
-    }
-
-    private fun ensureStarted() {
-        ContextCompat.startForegroundService(
-            this, Intent(this, SpeakService::class.java).setAction(SpeakService.A_START)
-        )
-    }
-
-    private fun onFab() {
-        if (!pinned) {
-            pinned = true
-            onPlay()
-        } else if (svc?.playing == true) {
-            svc?.pause()
-        } else {
-            onPlay()
-        }
-        onState()
-    }
-
-    private fun onPlay() {
-        val s = svc ?: return
-        if (s.playing) {
-            s.pause()
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        ensureStarted()
-        s.play()
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "目录").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, 2, 1, "加书签").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, 8, 2, "加笔记").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 3, 3, "本书书签").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 4, 4, "全文搜索").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 5, 5, "阅读/朗读设置").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 6, 6, "悬浮窗 开/关").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 7, 7, "收藏 / 取消收藏").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 9, 8, "语音库").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            android.R.id.home -> finish()
-            1 -> showSheet(0)
-            2 -> addBookmark(false)
-            8 -> addBookmark(true)
-            3 -> showSheet(2)
-            4 -> showSearch()
-            5 -> showSettings()
-            6 -> toggleOverlay()
-            7 -> {
-                book.favorite = !book.favorite
-                Store.save()
-                Toast.makeText(this, if (book.favorite) "已收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
-            }
-            9 -> startActivity(Intent(this, VoiceActivity::class.java))
-        }
-        return true
-    }
-
-    private fun addBookmark(withMemo: Boolean) {
-        val s = svc ?: return
-        val text = s.paras.getOrNull(s.para) ?: ""
-        val ch = s.chapter
-        val pa = s.para
-        AlertDialog.Builder(this).setTitle("选择颜色").setItems(BM.names) { _, w ->
-            fun save(memo: String) {
-                Store.bookmarks.add(
-                    Bookmark(UUID.randomUUID().toString(), book.id, ch, pa, text.take(30), System.currentTimeMillis(), w, memo)
-                )
-                Store.save()
-                Toast.makeText(this, if (memo.isEmpty()) "已添加书签" else "已添加笔记", Toast.LENGTH_SHORT).show()
-            }
-            if (withMemo) {
-                val et = EditText(this)
-                et.hint = "写点什么…"
-                AlertDialog.Builder(this).setTitle("笔记").setView(et)
-                    .setPositiveButton("保存") { _, _ -> save(et.text.toString().trim()) }
-                    .setNegativeButton("取消", null).show()
-            } else {
-                save("")
-            }
-        }.setNegativeButton("取消", null).show()
     }
 
     private inner class SheetAdapter(val items: List<CharSequence>, val boldIdx: Int, val fg: Int) : BaseAdapter() {
@@ -552,7 +810,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                 info.setOnClickListener(null)
                 lv.adapter = SheetAdapter(ms.map { label(it) }, -1, th.fg)
                 lv.setOnItemClickListener { _, _, pos, _ ->
-                    s.jump(ms[pos].chapter, ms[pos].para)
+                    jumpMark(ms[pos])
                     dlg.dismiss()
                 }
                 lv.setOnItemLongClickListener { _, _, pos, _ ->
@@ -641,154 +899,15 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         }.start()
     }
 
-    private fun toggleOverlay() {
-        val s = svc ?: return
-        if (s.overlayShown) {
-            Prefs.overlay = false
-            s.setOverlay(false)
-            return
-        }
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "请先允许「显示在其他应用上层」,再回来点一次", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            return
-        }
-        ensureStarted()
-        Prefs.overlay = true
-        s.setOverlay(true)
-    }
-
-    private fun showSettings() {
-        val s = svc
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(20), dp(8), dp(20), dp(8))
-
-        fun lab(t: String): TextView {
-            val v = TextView(this)
-            v.text = t
-            v.setPadding(0, dp(14), 0, 0)
-            box.addView(v)
-            return v
-        }
-
-        fun bar(max: Int, prog: Int, change: (Int) -> Unit, done: () -> Unit) {
-            val sb = SeekBar(this)
-            sb.max = max
-            sb.progress = prog
-            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(x: SeekBar?, p: Int, fromUser: Boolean) {
-                    change(p)
-                }
-
-                override fun onStartTrackingTouch(x: SeekBar?) {}
-                override fun onStopTrackingTouch(x: SeekBar?) {
-                    done()
-                }
-            })
-            box.addView(sb)
-        }
-
-        val fl = lab("字体大小:${Prefs.font}sp")
-        bar(36, Prefs.font - 12, { p ->
-            Prefs.font = p + 12
-            fl.text = "字体大小:${p + 12}sp"
-            adapter.notifyDataSetChanged()
-        }, {})
-
-        val ll = lab("行距:" + String.format("%.2f", Prefs.lineSp))
-        bar(15, Math.round((Prefs.lineSp - 1.0f) / 0.1f), { p ->
-            Prefs.lineSp = 1.0f + p * 0.1f
-            ll.text = "行距:" + String.format("%.2f", Prefs.lineSp)
-            adapter.notifyDataSetChanged()
-        }, {})
-
-        val cb = CheckBox(this)
-        cb.text = "段首缩进两格"
-        cb.isChecked = Prefs.indent
-        cb.setOnCheckedChangeListener { _, on ->
-            Prefs.indent = on
-            adapter.notifyDataSetChanged()
-        }
-        box.addView(cb)
-
-        lab("阅读背景")
-        val sp2 = Spinner(this)
-        sp2.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Themes.names)
-        sp2.setSelection(if (Prefs.night) 2 else Prefs.theme.coerceIn(0, 1))
-        sp2.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                val cur = if (Prefs.night) 2 else Prefs.theme.coerceIn(0, 1)
-                if (pos != cur) {
-                    Prefs.night = pos == 2
-                    if (pos < 2) Prefs.theme = pos
-                    applyTheme()
-                }
-            }
-
-            override fun onNothingSelected(a: AdapterView<*>?) {}
-        }
-        box.addView(sp2)
-
-        val rl = lab("语速:" + String.format("%.1f", Prefs.rate) + "x")
-        bar(25, Math.round((Prefs.rate - 0.5f) * 10), { p ->
-            Prefs.rate = 0.5f + p / 10f
-            rl.text = "语速:" + String.format("%.1f", Prefs.rate) + "x"
-        }, { s?.applyParams() })
-
-        val pl = lab("语调(仅系统语音):" + String.format("%.2f", Prefs.pitch))
-        bar(30, Math.round((Prefs.pitch - 0.5f) / 0.05f), { p ->
-            Prefs.pitch = 0.5f + p * 0.05f
-            pl.text = "语调(仅系统语音):" + String.format("%.2f", Prefs.pitch)
-        }, { s?.applyParams() })
-
-        lab("朗读语言")
-        val sp = Spinner(this)
-        sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Prefs.LANGS)
-        sp.setSelection(Prefs.lang)
-        sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                if (pos != Prefs.lang) {
-                    Prefs.lang = pos
-                    s?.applyLanguage()
-                    s?.applyParams()
-                }
-            }
-
-            override fun onNothingSelected(a: AdapterView<*>?) {}
-        }
-        box.addView(sp)
-
-        lab("朗读引擎:" + (s?.engineName ?: ""))
-        val vb = Button(this)
-        vb.text = "语音库(离线音源下载与选择)"
-        vb.setOnClickListener { startActivity(Intent(this, VoiceActivity::class.java)) }
-        box.addView(vb)
-        val btn = Button(this)
-        btn.text = "打开系统「文字转语音」设置"
-        btn.setOnClickListener {
-            try {
-                startActivity(Intent("com.android.settings.TTS_SETTINGS"))
-            } catch (e: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        }
-        box.addView(btn)
-
-        val sv = ScrollView(this)
-        sv.addView(box)
-        AlertDialog.Builder(this).setTitle("阅读/朗读设置").setView(sv).setPositiveButton("完成", null).show()
-    }
-
     override fun onPause() {
         super.onPause()
+        book.lastRead = System.currentTimeMillis()
         val s = svc
-        if (s != null && attached && !s.playing) {
-            val lm = list.layoutManager as LinearLayoutManager
-            val first = lm.findFirstVisibleItemPosition()
-            val last = lm.findLastVisibleItemPosition()
-            if (first >= 0 && s.para !in first..last) s.rememberPosition(first)
+        if (s != null && attached && !s.playing && ps.isNotEmpty()) {
+            val (first, last) = firstLastPara()
+            if (s.para !in first..last) s.rememberPosition(first)
         }
+        Store.save()
     }
 
     override fun onDestroy() {

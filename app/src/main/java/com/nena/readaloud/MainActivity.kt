@@ -4,6 +4,9 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import java.io.File
+import android.view.Gravity
+import android.graphics.Typeface
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import android.os.Bundle
@@ -13,6 +16,9 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.PopupMenu
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -54,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         val fmt: TextView? = v.findViewById(R.id.fmt)
         val mosaic: View? = v.findViewById(R.id.mosaic)
         val card: View? = v.findViewById(R.id.card)
+        val cover: ImageView? = v.findViewById(R.id.cover)
         val m: List<TextView?> = listOf(R.id.m0, R.id.m1, R.id.m2, R.id.m3).map { v.findViewById<TextView?>(it) }
     }
 
@@ -63,7 +70,37 @@ class MainActivity : AppCompatActivity() {
     private var filterKind = 0
     private var filterVal = ""
     private var lastGrid: Boolean? = null
-    private lateinit var tabs: TabLayout
+    private var page = 0
+    private var sub = 0
+    private lateinit var titleTv: TextView
+    private lateinit var searchBtn: TextView
+    private lateinit var plusBtn: TextView
+    private lateinit var searchRow: EditText
+    private lateinit var chips: LinearLayout
+    private lateinit var chipWeek: TextView
+    private lateinit var subTabs: TabLayout
+    private lateinit var playlistPage: PlaylistPage
+    private lateinit var minePage: MinePage
+    private lateinit var navItems: List<TextView>
+    private var pendingCoverBook: Book? = null
+    private val pickCover = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val b = pendingCoverBook
+        pendingCoverBook = null
+        if (uri != null && b != null) {
+            val ok = try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                bytes != null && Importer.saveCover(b, bytes)
+            } catch (e: Exception) {
+                false
+            }
+            if (ok) {
+                Store.save()
+                rebuild()
+            } else {
+                Toast.makeText(this, "封面设置失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     private var measuring = false
     private val collator: Collator = Collator.getInstance(Locale.CHINA)
     private val sortNames = arrayOf("手动(可拖动排序)", "导入时间", "修改时间", "拼音顺序(书名)", "作者名称", "CP名称")
@@ -81,7 +118,7 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) scanTree(uri)
     }
 
-    private fun gridMode(): Boolean = Prefs.view == 0 && tab != 2
+    private fun gridMode(): Boolean = Prefs.view == 0 && tab != 2 && tab >= 0
 
     private fun wanZi(n: Long): String = when {
         n < 0 -> ""
@@ -126,6 +163,8 @@ class MainActivity : AppCompatActivity() {
             h.star.setOnClickListener(null)
             h.mosaic?.visibility = View.GONE
             h.tile?.visibility = View.VISIBLE
+            h.cover?.visibility = View.GONE
+            h.card?.clipToOutline = true
             h.fmt?.text = ""
             when (r) {
                 is Row.Up -> {
@@ -165,6 +204,13 @@ class MainActivity : AppCompatActivity() {
                     h.icon?.text = if (b.type == "epub") "📘" else "📄"
                     h.tile?.text = b.title
                     h.fmt?.text = "-" + b.type.uppercase() + "-"
+                    val bmp = Covers.load(b)
+                    if (bmp != null && grid) {
+                        h.cover?.setImageBitmap(bmp)
+                        h.cover?.visibility = View.VISIBLE
+                        h.tile?.visibility = View.GONE
+                        h.fmt?.text = ""
+                    }
                     h.title.text = b.title
                     val folder = Store.folders.firstOrNull { it.id == b.folderId }
                     h.sub.text = if (grid) {
@@ -293,45 +339,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
-        list = findViewById(R.id.list)
-        empty = findViewById(R.id.empty)
-        list.adapter = adapter
-        touch.attachToRecyclerView(list)
-        tabs = findViewById(R.id.tabs)
-        tabs.addTab(tabs.newTab().setText("书架"))
-        tabs.addTab(tabs.newTab().setText("收藏"))
-        tabs.addTab(tabs.newTab().setText("书签"))
-        tabs.addTab(tabs.newTab().setText("听单"))
-        tabs.addTab(tabs.newTab().setText("我的"))
-        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(t: TabLayout.Tab) {
-                if (t.position >= 3) {
-                    startActivity(Intent(this@MainActivity, if (t.position == 3) PlaylistActivity::class.java else StatsActivity::class.java))
-                    tabs.getTabAt(tab)?.select()
-                    return
-                }
-                tab = t.position
-                rebuild()
-            }
-
-            override fun onTabUnselected(t: TabLayout.Tab) {}
-            override fun onTabReselected(t: TabLayout.Tab) {
-                if (t.position >= 3) {
-                    startActivity(Intent(this@MainActivity, if (t.position == 3) PlaylistActivity::class.java else StatsActivity::class.java))
-                }
-            }
-        })
+        buildShell()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (filterKind != 0) {
+                if (page == 1 && sub == 0 && playlistPage.back()) {
+                    return
+                }
+                if (page == 0 && filterKind != 0) {
                     filterKind = 0
                     filterVal = ""
                     rebuild()
-                } else if (cur != null && tab == 0) {
+                } else if (page == 0 && cur != null) {
                     cur = null
                     rebuild()
+                } else if (page != 0) {
+                    showPage(0)
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -339,14 +361,222 @@ class MainActivity : AppCompatActivity() {
             }
         })
         addOnNewIntentListener { handleIntent(it) }
-        rebuild()
+        showPage(0)
         handleIntent(intent)
+    }
+
+    private fun chip(t: String, click: () -> Unit): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.textSize = 14f
+        v.setPadding(dp(12), dp(6), dp(12), dp(6))
+        v.setOnClickListener { click() }
+        return v
+    }
+
+    private fun buildShell() {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(20), dp(14), dp(10), dp(4))
+        titleTv = TextView(this)
+        titleTv.textSize = 28f
+        titleTv.setTypeface(null, Typeface.BOLD)
+        header.addView(titleTv, LinearLayout.LayoutParams(0, -2, 1f))
+        searchBtn = TextView(this)
+        searchBtn.text = "🔍"
+        searchBtn.textSize = 20f
+        searchBtn.setPadding(dp(12), dp(8), dp(12), dp(8))
+        searchBtn.setOnClickListener {
+            searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (searchRow.visibility == View.GONE) {
+                searchRow.setText("")
+            } else {
+                searchRow.requestFocus()
+            }
+        }
+        header.addView(searchBtn)
+        plusBtn = TextView(this)
+        plusBtn.text = "＋"
+        plusBtn.textSize = 26f
+        plusBtn.setPadding(dp(12), dp(4), dp(12), dp(4))
+        plusBtn.setOnClickListener { showPlusMenu(it) }
+        header.addView(plusBtn)
+        root.addView(header)
+
+        searchRow = EditText(this)
+        searchRow.hint = "搜索书名 / 作者 / CP / 标签"
+        searchRow.setSingleLine()
+        searchRow.visibility = View.GONE
+        searchRow.setPadding(dp(20), dp(8), dp(20), dp(8))
+        searchRow.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) {
+                query = s?.toString() ?: ""
+                rebuild()
+            }
+
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        root.addView(searchRow)
+
+        chips = LinearLayout(this)
+        chips.orientation = LinearLayout.HORIZONTAL
+        chips.gravity = Gravity.CENTER_VERTICAL
+        chips.setPadding(dp(14), dp(2), dp(10), dp(6))
+        chipWeek = chip("本周读 0 分钟 ›") { showPage(2) }
+        chips.addView(chipWeek)
+        val sp = View(this)
+        chips.addView(sp, LinearLayout.LayoutParams(0, 1, 1f))
+        chips.addView(chip("排序") { sortDialog() })
+        chips.addView(chip("筛选") { filterDialog() })
+        root.addView(chips)
+
+        subTabs = TabLayout(this)
+        for (n in listOf("听单", "收藏", "书签", "最近阅读")) subTabs.addTab(subTabs.newTab().setText(n))
+        subTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(t: TabLayout.Tab) {
+                sub = t.position
+                showPage(1)
+            }
+
+            override fun onTabUnselected(t: TabLayout.Tab) {}
+            override fun onTabReselected(t: TabLayout.Tab) {}
+        })
+        root.addView(subTabs)
+
+        val host = FrameLayout(this)
+        list = RecyclerView(this)
+        list.adapter = adapter
+        touch.attachToRecyclerView(list)
+        host.addView(list, FrameLayout.LayoutParams(-1, -1))
+        empty = TextView(this)
+        empty.gravity = Gravity.CENTER
+        empty.textSize = 15f
+        empty.setPadding(dp(24), dp(24), dp(24), dp(24))
+        host.addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        playlistPage = PlaylistPage(this)
+        host.addView(playlistPage.view, FrameLayout.LayoutParams(-1, -1))
+        minePage = MinePage(this, { toggleOverlayPref() }, { applyAll() })
+        host.addView(minePage.view, FrameLayout.LayoutParams(-1, -1))
+        root.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val nav = LinearLayout(this)
+        nav.orientation = LinearLayout.HORIZONTAL
+        val navList = ArrayList<TextView>()
+        for ((i, n) in listOf("📚\n书架", "🎧\n听单", "👤\n我的").withIndex()) {
+            val t = TextView(this)
+            t.text = n
+            t.gravity = Gravity.CENTER
+            t.textSize = 12f
+            t.setPadding(0, dp(8), 0, dp(8))
+            t.setOnClickListener { showPage(i) }
+            nav.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+            navList.add(t)
+        }
+        navItems = navList
+        root.addView(nav)
+        setContentView(root)
+    }
+
+    private fun applyAll() {
+        rebuild()
+        playlistPage.refresh()
+        minePage.refresh()
+    }
+
+    private fun showPage(p: Int) {
+        page = p
+        tab = when (p) {
+            0 -> 0
+            1 -> if (sub == 0) -1 else sub
+            else -> -1
+        }
+        if (p == 1 && subTabs.selectedTabPosition != sub) subTabs.getTabAt(sub)?.select()
+        titleTv.text = when (p) {
+            0 -> if (cur != null) cur!!.name else "书架"
+            1 -> "听单"
+            else -> "我的"
+        }
+        val showList = p == 0 || (p == 1 && sub > 0)
+        list.visibility = if (showList) View.VISIBLE else View.GONE
+        playlistPage.view.visibility = if (p == 1 && sub == 0) View.VISIBLE else View.GONE
+        minePage.view.visibility = if (p == 2) View.VISIBLE else View.GONE
+        chips.visibility = if (p == 0) View.VISIBLE else View.GONE
+        subTabs.visibility = if (p == 1) View.VISIBLE else View.GONE
+        searchBtn.visibility = if (p == 0) View.VISIBLE else View.GONE
+        plusBtn.visibility = if (p == 0 || (p == 1 && sub == 0)) View.VISIBLE else View.GONE
+        if (p != 0) searchRow.visibility = View.GONE
+        if (p == 1 && sub == 0) playlistPage.refresh()
+        if (p == 2) minePage.refresh()
+        rebuild()
+    }
+
+    private fun showPlusMenu(anchor: View) {
+        val pm = PopupMenu(this, anchor)
+        if (page == 0) {
+            pm.menu.add(0, 1, 0, "切换 网格/列表 视图")
+            pm.menu.add(0, 2, 1, "导入文件")
+            pm.menu.add(0, 3, 2, "扫描文件夹并导入")
+            pm.menu.add(0, 4, 3, "新建文件夹")
+        } else {
+            pm.menu.add(0, 5, 0, "新建听单")
+        }
+        pm.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> {
+                    Prefs.view = 1 - Prefs.view
+                    rebuild()
+                }
+                2 -> pickFiles.launch(arrayOf("*/*"))
+                3 -> {
+                    Toast.makeText(this, "请选择要扫描的文件夹(例如 Download 或 Documents)", Toast.LENGTH_LONG).show()
+                    pickTree.launch(null)
+                }
+                4 -> input("新建文件夹", "") { name ->
+                    if (name.isNotBlank()) {
+                        Store.folders.add(Folder(UUID.randomUUID().toString(), name.trim()))
+                        Store.save()
+                        rebuild()
+                    }
+                }
+                5 -> playlistPage.newList()
+            }
+            true
+        }
+        pm.show()
     }
 
     override fun onResume() {
         super.onResume()
         rebuild()
+        if (page == 2) minePage.refresh()
+        if (page == 1 && sub == 0) playlistPage.refresh()
         measureMissing()
+        scanCovers()
+    }
+
+    private fun scanCovers() {
+        if (Prefs.coverScanned) return
+        Prefs.coverScanned = true
+        Thread {
+            for (b in Store.books.filter { it.type == "epub" && it.cover.isEmpty() }) {
+                try {
+                    val c = EpubContent(Store.fileOf(b))
+                    try {
+                        c.coverBytes()?.let { Importer.saveCover(b, it) }
+                    } finally {
+                        c.close()
+                    }
+                } catch (e: Exception) {
+                }
+            }
+            Store.save()
+            runOnUiThread { rebuild() }
+        }.start()
     }
 
     private fun measureMissing() {
@@ -375,62 +605,6 @@ class MainActivity : AppCompatActivity() {
         val u = i.data ?: return
         i.action = null
         importUris(listOf(u), true)
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.main_menu, menu)
-        val item = menu.findItem(R.id.action_search)
-        val sv = item.actionView as SearchView
-        sv.queryHint = "搜索书名 / 作者 / CP / 标签"
-        sv.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(q: String?): Boolean = true
-            override fun onQueryTextChange(q: String?): Boolean {
-                query = q ?: ""
-                rebuild()
-                return true
-            }
-        })
-        item.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
-            override fun onMenuItemActionExpand(i: MenuItem): Boolean = true
-            override fun onMenuItemActionCollapse(i: MenuItem): Boolean {
-                query = ""
-                rebuild()
-                return true
-            }
-        })
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            R.id.action_sort -> sortDialog()
-            R.id.action_view -> {
-                Prefs.view = 1 - Prefs.view
-                rebuild()
-            }
-            R.id.action_filter -> filterDialog()
-            R.id.action_me -> startActivity(Intent(this, StatsActivity::class.java))
-            R.id.action_playlist -> startActivity(Intent(this, PlaylistActivity::class.java))
-            R.id.action_overlay -> toggleOverlayPref()
-            R.id.action_night -> {
-                Prefs.night = !Prefs.night
-                rebuild()
-            }
-            R.id.action_voice -> startActivity(Intent(this, VoiceActivity::class.java))
-            R.id.action_import -> pickFiles.launch(arrayOf("*/*"))
-            R.id.action_scan -> {
-                Toast.makeText(this, "请选择要扫描的文件夹(例如 Download 或 Documents)", Toast.LENGTH_LONG).show()
-                pickTree.launch(null)
-            }
-            R.id.action_newfolder -> input("新建文件夹", "") { name ->
-                if (name.isNotBlank()) {
-                    Store.folders.add(Folder(UUID.randomUUID().toString(), name.trim()))
-                    Store.save()
-                    rebuild()
-                }
-            }
-        }
-        return super.onOptionsItemSelected(item)
     }
 
     private fun countIn(f: Folder): Int = Store.books.count { it.folderId == f.id }
@@ -499,18 +673,37 @@ class MainActivity : AppCompatActivity() {
             1 -> {
                 for (b in sorted(Store.books.filter { it.favorite && matchFilter(it) && (q.isEmpty() || matchQuery(it, q)) })) rows.add(Row.B(b))
             }
-            else -> {
+            2 -> {
                 for (m in Store.bookmarks.sortedByDescending { it.time }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }
             }
+            3 -> {
+                for (b in Store.books.filter { it.lastRead > 0 }.sortedByDescending { it.lastRead }.take(60)) rows.add(Row.B(b))
+            }
         }
         applyPal()
         adapter.notifyDataSetChanged()
-        empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        supportActionBar?.title = if (tab == 0 && cur != null) cur!!.name else "阅读听书"
+        empty.visibility = if (rows.isEmpty() && list.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        empty.text = when (tab) {
+            1 -> "还没有收藏\n点书左上角的星标收藏"
+            2 -> "还没有书签\n阅读时长按选中文字即可添加"
+            3 -> "还没有阅读记录"
+            else -> "这里还没有书\n点右上角「＋」导入文件"
+        }
         val kinds = arrayOf("", "标签", "作者", "CP")
-        supportActionBar?.subtitle = if (filterKind != 0) "筛选 " + kinds[filterKind] + ":" + filterVal + "(返回键取消)" else null
+        if (page == 0) {
+            titleTv.text = if (cur != null) cur!!.name else "书架"
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val cal = java.util.Calendar.getInstance()
+            var week = 0L
+            for (i in 0 until 7) {
+                week += Store.stats.dailyMs[fmt.format(cal.time)] ?: 0L
+                cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+            }
+            chipWeek.text = "本周读 " + (week / 60000) + " 分钟 ›"
+            if (filterKind != 0) titleTv.text = kinds[filterKind] + ":" + filterVal
+        }
     }
 
     private fun toggleOverlayPref() {
@@ -528,6 +721,7 @@ class MainActivity : AppCompatActivity() {
             this, Intent(this, SpeakService::class.java).setAction(SpeakService.A_OVERLAY)
         )
         Toast.makeText(this, if (Prefs.overlay) "悬浮窗已开启" else "悬浮窗已关闭", Toast.LENGTH_SHORT).show()
+        minePage.refresh()
     }
 
     private fun applyPal() {
@@ -535,8 +729,19 @@ class MainActivity : AppCompatActivity() {
         content.getChildAt(0)?.setBackgroundColor(Pal.bg)
         list.setBackgroundColor(Pal.bg)
         empty.setTextColor(Pal.sub)
-        tabs.setBackgroundColor(Pal.bg)
-        tabs.setTabTextColors(Pal.sub, Pal.text)
+        titleTv.setTextColor(Pal.text)
+        searchBtn.setTextColor(Pal.text)
+        plusBtn.setTextColor(Pal.text)
+        searchRow.setTextColor(Pal.text)
+        searchRow.setHintTextColor(Pal.sub)
+        val chipBg = Pal.round(Pal.card, dp(16).toFloat())
+        chipWeek.background = chipBg
+        chipWeek.setTextColor(Pal.text)
+        for (i in 1 until chips.childCount) (chips.getChildAt(i) as? TextView)?.setTextColor(Pal.sub)
+        subTabs.setBackgroundColor(Pal.bg)
+        subTabs.setTabTextColors(Pal.sub, Pal.text)
+        for ((i, t) in navItems.withIndex()) t.setTextColor(if (i == page) 0xFF1E88E5.toInt() else Pal.sub)
+        findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
     }
 
     private fun sortDialog() {
@@ -694,7 +899,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bookMenu(b: Book) {
-        val items = arrayOf(if (b.favorite) "取消收藏" else "收藏", "重命名", "编辑作者 / CP / 标签", "移动到文件夹", "删除")
+        val items = arrayOf(if (b.favorite) "取消收藏" else "收藏", "重命名", "编辑作者 / CP / 标签", "移动到文件夹", "设置封面…", "移除封面", "删除")
         AlertDialog.Builder(this).setTitle(b.title).setItems(items) { _, w ->
             when (w) {
                 0 -> {
@@ -711,7 +916,18 @@ class MainActivity : AppCompatActivity() {
                 }
                 2 -> editInfo(b)
                 3 -> moveDialog(b)
-                4 -> confirm("删除《${b.title}》?书签也会一起删除。") { deleteBook(b) }
+                4 -> {
+                    pendingCoverBook = b
+                    pickCover.launch(arrayOf("image/*"))
+                }
+                5 -> {
+                    File(Store.coversDir, b.cover).delete()
+                    b.cover = ""
+                    Covers.invalidate(b.id)
+                    Store.save()
+                    rebuild()
+                }
+                6 -> confirm("删除《${b.title}》?书签也会一起删除。") { deleteBook(b) }
             }
         }.show()
     }

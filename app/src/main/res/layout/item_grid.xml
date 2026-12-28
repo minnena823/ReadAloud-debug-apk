@@ -23,6 +23,13 @@
             android:textColor="#555555"
             android:textSize="14sp" />
 
+        <ImageView
+            android:id="@+id/cover"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/mosaic"
             android:layout_width="match_parent"
@@ -118,6 +125,8 @@
             android:layout_gravity="top|start"
             android:padding="6dp"
             android:text="☆"
+            android:shadowColor="#99000000"
+            android:shadowRadius="4"
             android:textColor="#FF9800"
             android:textSize="18sp" />
 
@@ -128,6 +137,8 @@
             android:layout_gravity="top|end"
             android:padding="6dp"
             android:text="⋮"
+            android:shadowColor="#99FFFFFF"
+            android:shadowRadius="4"
             android:textColor="#666666"
             android:textSize="18sp" />
     </FrameLayout>

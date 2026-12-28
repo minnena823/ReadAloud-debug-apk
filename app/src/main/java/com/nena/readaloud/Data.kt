@@ -20,12 +20,15 @@ data class Book(
     var author: String = "", var cp: String = "", var words: Long = -1, var chCount: Int = 0,
     var modified: Long = added, var tags: MutableList<String> = ArrayList(),
     var extra: LinkedHashMap<String, String> = LinkedHashMap(),
-    var sent: Int = 0
+    var sent: Int = 0,
+    var cover: String = "",
+    var lastRead: Long = 0
 )
 
 data class Bookmark(
     val id: String, val bookId: String, val chapter: Int, val para: Int,
-    val note: String, val time: Long, var color: Int = 0, var memo: String = ""
+    val note: String, val time: Long, var color: Int = 0, var memo: String = "",
+    var start: Int = -1, var end: Int = -1
 )
 
 object BM {
@@ -47,6 +50,7 @@ class Stats {
 
 object Store {
     lateinit var booksDir: File
+    lateinit var coversDir: File
     private lateinit var file: File
     val folders = ArrayList<Folder>()
     val books = ArrayList<Book>()
@@ -64,6 +68,8 @@ object Store {
     fun init(ctx: Context) {
         booksDir = File(ctx.filesDir, "books")
         booksDir.mkdirs()
+        coversDir = File(ctx.filesDir, "covers")
+        coversDir.mkdirs()
         file = File(ctx.filesDir, "library.json")
         folders.clear(); books.clear(); bookmarks.clear(); playlists.clear()
         if (!file.exists()) return
@@ -95,7 +101,7 @@ object Store {
                         author = j.optString("author"), cp = j.optString("cp"),
                         words = j.optLong("words", -1), chCount = j.optInt("chCount"),
                         modified = j.optLong("modified", j.optLong("added")), tags = tags, extra = extra,
-                        sent = j.optInt("sent")
+                        sent = j.optInt("sent"), cover = j.optString("cover"), lastRead = j.optLong("lastRead")
                     )
                 )
             }
@@ -105,7 +111,7 @@ object Store {
                 bookmarks.add(
                     Bookmark(
                         j.getString("id"), j.getString("bookId"), j.optInt("chapter"), j.optInt("para"),
-                        j.optString("note"), j.optLong("time"), j.optInt("color"), j.optString("memo")
+                        j.optString("note"), j.optLong("time"), j.optInt("color"), j.optString("memo"), j.optInt("start", -1), j.optInt("end", -1)
                     )
                 )
             }
@@ -145,7 +151,7 @@ object Store {
                 ba.put(
                     JSONObject().put("id", b.id).put("title", b.title).put("file", b.file).put("type", b.type)
                         .put("folderId", b.folderId ?: JSONObject.NULL).put("favorite", b.favorite)
-                        .put("chapter", b.chapter).put("para", b.para).put("sent", b.sent).put("added", b.added)
+                        .put("chapter", b.chapter).put("para", b.para).put("sent", b.sent).put("cover", b.cover).put("lastRead", b.lastRead).put("added", b.added)
                         .put("author", b.author).put("cp", b.cp).put("words", b.words).put("chCount", b.chCount)
                         .put("modified", b.modified).put("tags", JSONArray(b.tags))
                         .put("extra", JSONObject().also { eo -> for ((k, v) in b.extra) eo.put(k, v) })
@@ -155,7 +161,7 @@ object Store {
             for (m in bookmarks) {
                 ma.put(
                     JSONObject().put("id", m.id).put("bookId", m.bookId).put("chapter", m.chapter)
-                        .put("para", m.para).put("note", m.note).put("time", m.time).put("color", m.color).put("memo", m.memo)
+                        .put("para", m.para).put("note", m.note).put("time", m.time).put("color", m.color).put("memo", m.memo).put("start", m.start).put("end", m.end)
                 )
             }
             o.put("folders", fa).put("books", ba).put("bookmarks", ma)
@@ -223,6 +229,15 @@ object Prefs {
     fun sid(k: String): Int = sp.getInt("sid_$k", 0)
     fun setSid(k: String, v: Int) { sp.edit().putInt("sid_$k", v).apply() }
 
+    var coverScanned: Boolean
+        get() = sp.getBoolean("coverScan2", false)
+        set(v) { sp.edit().putBoolean("coverScan2", v).apply() }
+    var fontIdx: Int
+        get() = sp.getInt("fontIdx", 0)
+        set(v) { sp.edit().putInt("fontIdx", v).apply() }
+    var fontFile: String
+        get() = sp.getString("fontFile", "") ?: ""
+        set(v) { sp.edit().putString("fontFile", v).apply() }
     var overlay: Boolean
         get() = sp.getBoolean("overlay", false)
         set(v) { sp.edit().putBoolean("overlay", v).apply() }
@@ -265,34 +280,80 @@ object Prefs {
 
 class Theme(val bg: Int, val fg: Int, val hl: Int)
 
-object Pal {
-    val bg: Int get() = if (Prefs.night) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
-    val text: Int get() = if (Prefs.night) 0xFFDDDDDD.toInt() else 0xFF222222.toInt()
-    val sub: Int get() = if (Prefs.night) 0xFF8A8A8A.toInt() else 0xFF888888.toInt()
-    val card: Int get() = if (Prefs.night) 0xFF2A2A2A.toInt() else 0xFFF2F2F2.toInt()
-    val tile: Int get() = if (Prefs.night) 0xFF3A3A3A.toInt() else 0xFFE4E4E4.toInt()
-    val hl: Int get() = if (Prefs.night) 0xFF4A3A1A.toInt() else 0xFFFFE0B2.toInt()
-
-    fun round(color: Int, r: Float): android.graphics.drawable.GradientDrawable {
-        val g = android.graphics.drawable.GradientDrawable()
-        g.setColor(color)
-        g.cornerRadius = r
-        return g
-    }
-}
-
 object Themes {
-    val names = listOf("白天", "护眼", "夜间")
-    private val list = listOf(
+    val names = listOf("纸白", "米黄", "护眼绿", "淡蓝", "浅灰", "夜间")
+    val list = listOf(
         Theme(0xFFFFFFFF.toInt(), 0xFF222222.toInt(), 0xFFFFF3B0.toInt()),
         Theme(0xFFF4ECD8.toInt(), 0xFF3B3224.toInt(), 0xFFE8D49A.toInt()),
+        Theme(0xFFCCE8CF.toInt(), 0xFF24382A.toInt(), 0xFFA8D5AE.toInt()),
+        Theme(0xFFDCE6F1.toInt(), 0xFF26333F.toInt(), 0xFFB9CCE0.toInt()),
+        Theme(0xFFE9E9E9.toInt(), 0xFF2A2A2A.toInt(), 0xFFCFCFCF.toInt()),
         Theme(0xFF121212.toInt(), 0xFFCCCCCC.toInt(), 0xFF3A3A1E.toInt())
     )
 
-    fun cur(): Theme = list[if (Prefs.night) 2 else Prefs.theme.coerceIn(0, 1)]
+    fun cur(): Theme = list[if (Prefs.night) 5 else Prefs.theme.coerceIn(0, 4)]
+}
+
+object Fonts {
+    val names = listOf("系统默认", "宋体风格(衬线)", "黑体风格(细)", "手写风格", "等宽")
+
+    fun typeface(ctx: Context): android.graphics.Typeface {
+        val i = Prefs.fontIdx
+        if (i >= names.size && Prefs.fontFile.isNotEmpty()) {
+            try {
+                return android.graphics.Typeface.createFromFile(File(File(ctx.filesDir, "fonts"), Prefs.fontFile))
+            } catch (e: Exception) {
+            }
+        }
+        return when (i) {
+            1 -> android.graphics.Typeface.SERIF
+            2 -> android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+            3 -> android.graphics.Typeface.create("cursive", android.graphics.Typeface.NORMAL)
+            4 -> android.graphics.Typeface.MONOSPACE
+            else -> android.graphics.Typeface.DEFAULT
+        }
+    }
+}
+
+object Covers {
+    private val cache = android.util.LruCache<String, android.graphics.Bitmap>(24)
+
+    fun load(b: Book): android.graphics.Bitmap? {
+        if (b.cover.isEmpty()) return null
+        cache.get(b.id)?.let { return it }
+        val f = File(Store.coversDir, b.cover)
+        if (!f.exists()) return null
+        val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        cache.put(b.id, bmp)
+        return bmp
+    }
+
+    fun invalidate(id: String) {
+        cache.remove(id)
+    }
 }
 
 object Importer {
+    fun saveCover(b: Book, bytes: ByteArray): Boolean {
+        return try {
+            val o = android.graphics.BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+            var sample = 1
+            while (o.outWidth / sample > 900) sample *= 2
+            val o2 = android.graphics.BitmapFactory.Options()
+            o2.inSampleSize = sample
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o2) ?: return false
+            val name = b.id + ".jpg"
+            File(Store.coversDir, name).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+            Covers.invalidate(b.id)
+            b.cover = name
+            true
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
     fun displayName(ctx: Context, uri: Uri): String {
         var name: String? = null
         if (uri.scheme == "content") {
@@ -309,6 +370,7 @@ object Importer {
         b.chCount = c.count
         b.words = w
         if (b.author.isBlank()) b.author = c.author
+        if (b.cover.isEmpty() && c is EpubContent) c.coverBytes()?.let { saveCover(b, it) }
     }
 
     fun measure(b: Book) {
