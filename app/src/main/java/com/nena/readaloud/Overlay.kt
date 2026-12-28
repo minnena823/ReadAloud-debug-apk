@@ -131,7 +131,7 @@ class Overlay(private val svc: SpeakService) {
     private fun entry(
         res: Int, text: String?, label: String, bg: Int, fg: Int, click: (View) -> Unit
     ): Pair<LinearLayout, View> {
-        val size = dp(62)
+        val size = dp(42)
         val col = LinearLayout(svc)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
@@ -140,14 +140,14 @@ class Overlay(private val svc: SpeakService) {
             val t = TextView(svc)
             t.text = text
             t.gravity = Gravity.CENTER
-            t.textSize = 15f
+            t.textSize = 12f
             t.setTextColor(fg)
             circleView = t
         } else {
             val iv = ImageView(svc)
             iv.setImageResource(res)
             iv.setColorFilter(fg)
-            iv.setPadding(dp(18), dp(18), dp(18), dp(18))
+            iv.setPadding(dp(11), dp(11), dp(11), dp(11))
             circleView = iv
         }
         circleView.background = circle(bg)
@@ -155,10 +155,10 @@ class Overlay(private val svc: SpeakService) {
         col.addView(circleView, LinearLayout.LayoutParams(size, size))
         val lb = TextView(svc)
         lb.text = label
-        lb.textSize = 12f
+        lb.textSize = 10f
         lb.setTextColor(Color.WHITE)
         lb.gravity = Gravity.CENTER
-        lb.setPadding(0, dp(6), 0, 0)
+        lb.setPadding(0, dp(4), 0, 0)
         col.addView(lb)
         return Pair(col, circleView)
     }
@@ -209,14 +209,14 @@ class Overlay(private val svc: SpeakService) {
         }.first)
 
         val n = items.size
-        val w = dp(84)
-        val h = dp(96)
-        val radius = dp(150).toFloat()
-        val span: Double = 140.0
+        val w = dp(60)
+        val h = dp(70)
+        val radius = dp(104).toFloat()
+        val span: Double = 130.0
         val dirX = if (onRight) -1.0 else 1.0
         for ((i, v) in items.withIndex()) {
             val ang = Math.toRadians(-span / 2.0 + span * i.toDouble() / (n - 1).toDouble())
-            val fx = (cx + dirX * radius * cos(ang) + dirX * dp(10)).toFloat()
+            val fx = (cx + dirX * radius * cos(ang) + dirX * dp(8)).toFloat()
             val fy = (cy + radius * sin(ang)).toFloat()
             val px = (fx - w / 2f).toInt().coerceIn(dp(8), dm.widthPixels - w - dp(8))
             val py = (fy - h / 2f).toInt().coerceIn(dp(40), dm.heightPixels - h - dp(40))

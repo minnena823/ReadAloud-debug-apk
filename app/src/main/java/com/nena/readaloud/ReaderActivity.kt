@@ -8,7 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +26,6 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
-import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.GestureDetector
@@ -34,7 +39,6 @@ import android.view.ViewGroup.LayoutParams
 import android.view.inputmethod.EditorInfo
 import android.widget.BaseAdapter
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -96,6 +100,47 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private var curSpan: BackgroundColorSpan? = null
     private val annSpans = ArrayList<Any>()
     private val rates = floatArrayOf(1.0f, 1.2f, 1.5f, 1.8f, 2.0f, 0.8f)
+    private val dash = DashDrawable()
+
+    private inner class DashDrawable : Drawable() {
+        var ranges: List<IntArray> = emptyList()
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            paint.style = Paint.Style.STROKE
+            paint.color = 0xFF8E8E8E.toInt()
+        }
+
+        override fun draw(c: Canvas) {
+            val l = txt.layout ?: return
+            if (ranges.isEmpty()) return
+            paint.strokeWidth = dp(1).toFloat() * 1.3f
+            paint.pathEffect = DashPathEffect(floatArrayOf(dp(4).toFloat(), dp(3).toFloat()), 0f)
+            val ox = txt.totalPaddingLeft.toFloat()
+            val oy = txt.totalPaddingTop.toFloat()
+            for (r in ranges) {
+                val a = r[0].coerceIn(0, txt.length())
+                val b = r[1].coerceIn(0, txt.length())
+                if (b <= a) continue
+                val la = l.getLineForOffset(a)
+                val lb = l.getLineForOffset(b)
+                for (line in la..lb) {
+                    val s = if (line == la) a else l.getLineStart(line)
+                    val e = if (line == lb) b else l.getLineEnd(line)
+                    val x1 = l.getPrimaryHorizontal(s)
+                    val x2 = if (e >= l.getLineEnd(line) - 1 && line != lb) l.getLineRight(line) else l.getPrimaryHorizontal(e)
+                    if (x2 <= x1) continue
+                    val y = l.getLineBaseline(line) + dp(3) + oy
+                    c.drawLine(x1 + ox, y, x2 + ox, y, paint)
+                }
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: ColorFilter?) {}
+        @Suppress("DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
 
     private val pickFont = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importFont(uri)
@@ -192,18 +237,28 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val sp = spannable ?: return
         for (o in annSpans) sp.removeSpan(o)
         annSpans.clear()
-        val s = svc ?: return
-        if (ps.isEmpty()) return
-        for (m in Store.bookmarks) {
-            if (m.bookId != book.id || m.chapter != s.chapter || m.start < 0 || m.end <= m.start) continue
-            val a = dispOf(m.start)
-            val b = dispOf(m.end)
-            if (b <= a) continue
-            val col = (BM.colors[m.color.coerceIn(0, BM.colors.size - 1)] and 0x00FFFFFF) or 0x66000000
-            val span = BackgroundColorSpan(col)
-            sp.setSpan(span, a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            annSpans.add(span)
+        val dr = ArrayList<IntArray>()
+        val s = svc
+        if (s != null && ps.isNotEmpty()) {
+            for (m in Store.bookmarks) {
+                if (m.bookId != book.id || m.chapter != s.chapter || m.start < 0 || m.end <= m.start) continue
+                val a = dispOf(m.start)
+                val b = dispOf(m.end)
+                if (b <= a) continue
+                if (m.color == THOUGHT_COLOR) {
+                    dr.add(intArrayOf(a, b))
+                } else {
+                    val col = (BM.colors[m.color.coerceIn(0, BM.colors.size - 1)] and 0x00FFFFFF) or 0x66000000
+                    val span = BackgroundColorSpan(col)
+                    sp.setSpan(span, a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    annSpans.add(span)
+                }
+            }
         }
+        dash.ranges = dr
+        dash.setBounds(0, 0, txt.width, txt.height)
+        dash.invalidateSelf()
+        txt.invalidate()
     }
 
     private fun markCurrent() {
@@ -262,9 +317,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             menu.add(0, 1, 0, "书签")
             menu.add(0, 2, 1, "想法")
             menu.add(0, 3, 2, "复制")
-            menu.add(0, 4, 3, "划线")
-            menu.add(0, 5, 4, "朗读")
-            menu.add(0, 6, 5, "分享")
+            menu.add(0, 5, 3, "朗读")
+            menu.add(0, 6, 4, "分享")
             selActive = true
             clearSearch()
             return true
@@ -274,7 +328,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             var changed = false
             for (i in menu.size() - 1 downTo 0) {
                 val id = menu.getItem(i).itemId
-                if (id !in 1..6) {
+                if (id != 1 && id != 2 && id != 3 && id != 5 && id != 6) {
                     menu.removeItem(id)
                     changed = true
                 }
@@ -324,21 +378,19 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private fun doAction(id: Int, pa: Int, pb: Int) {
         when (id) {
-            1 -> addMark(pa, pb, 0, "")
-            2 -> Dialogs.input(this, "想法", "", "写下你的想法…") { addMark(pa, pb, 1, it.trim()) }
+            1 -> AlertDialog.Builder(this).setTitle("书签颜色").colorItems { w -> addMark(pa, pb, w, "") }.show()
+            2 -> Dialogs.input(this, "想法", "", "写下你的想法…") {
+                if (it.isNotBlank()) addMark(pa, pb, THOUGHT_COLOR, it.trim())
+            }
             3 -> {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("text", plainText(pa, pb)))
                 Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
             }
-            4 -> AlertDialog.Builder(this).setTitle("划线颜色").colorItems { w -> addMark(pa, pb, w, "") }.show()
             5 -> readFrom(pa)
             6 -> {
                 val text = plainText(pa, pb).trim()
-                if (text.isNotEmpty()) {
-                    val bmp = ShareCard.render(this, text, book.title, book.author)
-                    ShareCard.share(this, bmp, "quote-" + System.currentTimeMillis() / 1000)
-                }
+                if (text.isNotEmpty()) ShareCard.pick(this, text, book.title, book.author)
             }
         }
     }
@@ -366,7 +418,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private fun addMark(pa: Int, pb: Int, color: Int, memo: String) {
         val s = svc ?: return
-        val snippet = plainText(pa, pb).replace('\n', ' ').take(40)
+        val snippet = plainText(pa, pb).replace('\n', ' ').take(if (color == THOUGHT_COLOR) 120 else 40)
         Store.bookmarks.add(
             Bookmark(
                 UUID.randomUUID().toString(), book.id, s.chapter, paraOfPlain(pa), snippet,
@@ -375,7 +427,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         )
         Store.save()
         applyAnnotations()
-        Toast.makeText(this, if (memo.isEmpty()) "已添加" else "已保存想法", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (color == THOUGHT_COLOR) "已保存想法" else "已添加书签", Toast.LENGTH_SHORT).show()
     }
 
     private fun jumpMark(m: Bookmark) {
@@ -410,25 +462,37 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     }
 
     private fun markDialog(m: Bookmark) {
-        val tail = if (m.memo.isNotEmpty()) "\n" + m.memo else ""
-        AlertDialog.Builder(this).setTitle(m.note.take(24) + tail)
-            .setItems(arrayOf("更改颜色", "写 / 改想法", "取消标记")) { _, w ->
-                when (w) {
-                    0 -> AlertDialog.Builder(this).colorItems { k ->
+        if (m.color == THOUGHT_COLOR) {
+            AlertDialog.Builder(this).setTitle("想法").setMessage(m.memo + "\n\n┃ " + m.note)
+                .setPositiveButton("修改") { _, _ ->
+                    Dialogs.input(this, "想法", m.memo, "写下你的想法…") {
+                        if (it.isNotBlank()) {
+                            m.memo = it.trim()
+                            Store.save()
+                        }
+                    }
+                }
+                .setNeutralButton("删除想法") { _, _ ->
+                    Store.bookmarks.removeAll { it.id == m.id }
+                    Store.save()
+                    applyAnnotations()
+                }
+                .setNegativeButton("关闭", null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle(m.note.take(24))
+            .setItems(arrayOf("更改颜色", "取消书签")) { _, w ->
+                if (w == 0) {
+                    AlertDialog.Builder(this).colorItems { k ->
                         m.color = k
                         Store.save()
                         applyAnnotations()
                     }.show()
-                    1 -> Dialogs.input(this, "想法", m.memo, "写下你的想法…") {
-                        m.memo = it.trim()
-                        Store.save()
-                    }
-                    else -> {
-                        Store.bookmarks.removeAll { it.id == m.id }
-                        Store.save()
-                        applyAnnotations()
-                        Toast.makeText(this, "已取消标记", Toast.LENGTH_SHORT).show()
-                    }
+                } else {
+                    Store.bookmarks.removeAll { it.id == m.id }
+                    Store.save()
+                    applyAnnotations()
+                    Toast.makeText(this, "已取消书签", Toast.LENGTH_SHORT).show()
                 }
             }.show()
     }
@@ -487,6 +551,11 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         tvChInfo = findViewById(R.id.tvChInfo)
         bPlay = findViewById(R.id.bPlay)
         tvRate = findViewById(R.id.tvRate)
+        txt.overlay.add(dash)
+        txt.addOnLayoutChangeListener { _, l, t, r, bt, _, _, _, _ ->
+            dash.setBounds(0, 0, r - l, bt - t)
+            dash.invalidateSelf()
+        }
         findViewById<TextView>(R.id.tvTitle).text = book.title
         findViewById<View>(R.id.bBack).setOnClickListener { finish() }
         findViewById<View>(R.id.bSearch).setOnClickListener { showSearch() }
@@ -810,7 +879,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             tv.setPadding(ctx.dp(8), ctx.dp(14), ctx.dp(8), ctx.dp(14))
             tv.textSize = 15f
             tv.setTextColor(fg)
-            tv.maxLines = 4
+            tv.maxLines = 8
             tv.setLineSpacing(0f, 1.15f)
             tv.ellipsize = android.text.TextUtils.TruncateAt.END
             tv.setTypeface(null, if (p == boldIdx) Typeface.BOLD else Typeface.NORMAL)
@@ -877,7 +946,6 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private fun showMarks() {
         clearSearch()
-        val s = svc ?: return
         val th = Themes.cur()
         val dlg = BottomSheetDialog(this)
         val root = sheetRoot(th)
@@ -904,28 +972,34 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         root.addView(lv)
 
         fun marks(tab: Int): List<Bookmark> =
-            Store.bookmarks.filter { it.bookId == book.id && (tab == 0 || it.memo.isNotEmpty()) && (colorF < 0 || it.color == colorF) }
-                .sortedBy { it.chapter * 100000L + it.para }
+            Store.bookmarks.filter {
+                it.bookId == book.id &&
+                    (if (tab == 1) it.color == THOUGHT_COLOR else it.color != THOUGHT_COLOR && (colorF < 0 || it.color == colorF))
+            }.sortedBy { it.chapter * 100000L + it.para }
 
         fun label(m: Bookmark, tab: Int): CharSequence {
-            val col = BM.colors[m.color.coerceIn(0, BM.colors.size - 1)]
-            val text = if (tab == 1) "● " + m.note + "\n想法:" + m.memo else "● " + m.note
-            val sp = SpannableString(text)
-            sp.setSpan(ForegroundColorSpan(col), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (tab == 1) {
-                val at = text.indexOf("\n想法:")
+                val text = m.memo + "\n\n┃ " + m.note
+                val sp = SpannableString(text)
+                val at = m.memo.length + 2
                 sp.setSpan(ForegroundColorSpan(0xFF888888.toInt()), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sp.setSpan(RelativeSizeSpan(0.9f), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                return sp
             }
+            val col = BM.colors[m.color.coerceIn(0, BM.colors.size - 1)]
+            val sp = SpannableString("● " + m.note)
+            sp.setSpan(ForegroundColorSpan(col), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             return sp
         }
 
         fun fill(tab: Int) {
             filterHost.removeAllViews()
-            filterHost.addView(colorFilterRow(colorF, th.fg, Pal.accent) {
-                colorF = it
-                fill(tab)
-            })
+            if (tab == 0) {
+                filterHost.addView(colorFilterRow(colorF, th.fg, Pal.accent) {
+                    colorF = it
+                    fill(tab)
+                })
+            }
             val ms = marks(tab)
             info.text = if (ms.isEmpty()) (if (tab == 1) "还没有想法" else "还没有书签") else "共" + ms.size + "条 · 长按可编辑"
             lv.adapter = SheetAdapter(ms.map { label(it, tab) }, -1, th.fg, this)
@@ -935,27 +1009,40 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             }
             lv.setOnItemLongClickListener { _, _, pos, _ ->
                 val m = ms[pos]
-                AlertDialog.Builder(this).setItems(arrayOf("改颜色", "写 / 改想法", "删除")) { _, w ->
-                    when (w) {
-                        0 -> AlertDialog.Builder(this).colorItems { k ->
-                            m.color = k
-                            Store.save()
-                            applyAnnotations()
-                            fill(tab)
-                        }.show()
-                        1 -> Dialogs.input(this, "想法", m.memo, "写下你的想法…") {
-                            m.memo = it.trim()
-                            Store.save()
-                            fill(tab)
-                        }
-                        else -> {
+                if (tab == 1) {
+                    AlertDialog.Builder(this).setItems(arrayOf("修改想法", "删除想法")) { _, w ->
+                        if (w == 0) {
+                            Dialogs.input(this, "想法", m.memo, "写下你的想法…") {
+                                if (it.isNotBlank()) {
+                                    m.memo = it.trim()
+                                    Store.save()
+                                    fill(tab)
+                                }
+                            }
+                        } else {
                             Store.bookmarks.removeAll { it.id == m.id }
                             Store.save()
                             applyAnnotations()
                             fill(tab)
                         }
-                    }
-                }.show()
+                    }.show()
+                } else {
+                    AlertDialog.Builder(this).setItems(arrayOf("改颜色", "删除书签")) { _, w ->
+                        if (w == 0) {
+                            AlertDialog.Builder(this).colorItems { k ->
+                                m.color = k
+                                Store.save()
+                                applyAnnotations()
+                                fill(tab)
+                            }.show()
+                        } else {
+                            Store.bookmarks.removeAll { it.id == m.id }
+                            Store.save()
+                            applyAnnotations()
+                            fill(tab)
+                        }
+                    }.show()
+                }
                 true
             }
         }

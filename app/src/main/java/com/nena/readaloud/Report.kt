@@ -12,33 +12,122 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import java.util.Locale
 
-object LibraryStats {
-    fun show(act: AppCompatActivity) {
-        val tags = HashMap<String, Int>()
-        val authors = HashMap<String, Int>()
-        val cps = HashMap<String, Int>()
-        for (b in Store.books) {
-            for (t in b.tags) tags[t] = (tags[t] ?: 0) + 1
-            if (b.author.isNotBlank()) authors[b.author] = (authors[b.author] ?: 0) + 1
-            if (b.cp.isNotBlank()) cps[b.cp] = (cps[b.cp] ?: 0) + 1
-        }
-        fun block(name: String, unit: String, m: Map<String, Int>, prefix: String): String {
-            val top = m.entries.sortedByDescending { it.value }.take(20)
-                .joinToString("\n") { "  " + prefix + it.key + "  ×" + it.value }
-            return name + " 共 " + m.size + " " + unit + (if (top.isEmpty()) "" else ":\n" + top)
-        }
-        val msg = "书架共 " + Store.books.size + " 本\n\n" + block("标签", "个", tags, "#") + "\n\n" +
-            block("作者", "位", authors, "") + "\n\n" + block("CP", "个", cps, "")
-        val tv = TextView(act)
-        tv.text = msg
-        tv.textSize = 14f
-        tv.setLineSpacing(0f, 1.25f)
-        tv.setTextColor(Pal.text)
+fun fmtDuration(ms: Long): String {
+    val m = ms / 60000
+    return if (m >= 60) (m / 60).toString() + " 小时 " + (m % 60) + " 分" else m.toString() + " 分钟"
+}
+
+class ReadingStatsDialog(private val act: AppCompatActivity) {
+    private val dlg = Dialog(act, android.R.style.Theme_DeviceDefault_NoActionBar)
+    private lateinit var box: LinearLayout
+
+    fun show() {
+        Tracker.save()
+        val root = LinearLayout(act)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Pal.bg)
+        val bar = LinearLayout(act)
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(act.dp(8), act.dp(10), act.dp(16), act.dp(6))
+        val back = act.icon(R.drawable.ic_back, Pal.text, 44)
+        back.setPadding(act.dp(10), act.dp(10), act.dp(10), act.dp(10))
+        back.setOnClickListener { dlg.dismiss() }
+        bar.addView(back, LinearLayout.LayoutParams(act.dp(44), act.dp(44)))
+        val t = TextView(act)
+        t.text = "阅读统计"
+        t.textSize = 18f
+        t.setTextColor(Pal.text)
+        t.setPadding(act.dp(8), 0, 0, 0)
+        bar.addView(t)
+        root.addView(bar)
         val sv = ScrollView(act)
-        sv.addView(tv)
-        AlertDialog.Builder(act).setTitle("书库统计").setView(Dialogs.wrap(act, sv)).setPositiveButton("好", null).show()
+        box = LinearLayout(act)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(act.dp(24), act.dp(4), act.dp(24), act.dp(32))
+        sv.addView(box)
+        root.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
+        dlg.setContentView(root)
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Pal.bg))
+        dlg.window?.setLayout(-1, -1)
+        dlg.window?.statusBarColor = Pal.bg
+        render()
+        dlg.show()
+    }
+
+    private fun tv(t: String, size: Float, color: Int): TextView {
+        val v = TextView(act)
+        v.text = t
+        v.textSize = size
+        v.setTextColor(color)
+        return v
+    }
+
+    private fun kv(name: String, value: String) {
+        val r = LinearLayout(act)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(0, act.dp(9), 0, act.dp(9))
+        r.addView(tv(name, 15f, Pal.sub), LinearLayout.LayoutParams(act.dp(92), -2))
+        val v = tv(value, 15f, Pal.text)
+        v.setLineSpacing(0f, 1.2f)
+        r.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(r)
+    }
+
+    private fun section(title: String, week: Boolean) {
+        val d = Tracker.range(week)
+        val h = tv(title, 17f, Pal.accent)
+        h.setPadding(0, act.dp(22), 0, act.dp(4))
+        box.addView(h)
+        kv("阅读时长", fmtDuration(d.ms))
+        kv("阅读字数", String.format(Locale.US, "%.2f 万字", d.chars / 10000.0))
+        val books = d.books.entries.sortedByDescending { it.value }.take(3).mapNotNull { e ->
+            val b = Store.books.firstOrNull { it.id == e.key } ?: return@mapNotNull null
+            "《" + b.title + "》 " + fmtDuration(e.value)
+        }
+        kv("最爱书目", if (books.isEmpty()) "暂无" else books.joinToString("\n"))
+        val lists = d.lists.entries.sortedByDescending { it.value }.take(3).mapNotNull { e ->
+            val p = Store.playlists.firstOrNull { it.id == e.key } ?: return@mapNotNull null
+            p.name + " " + fmtDuration(e.value)
+        }
+        kv("书单前三", if (lists.isEmpty()) "暂无" else lists.joinToString("\n"))
+    }
+
+    private fun render() {
+        box.removeAllViews()
+        val sw = LinearLayout(act)
+        sw.gravity = Gravity.CENTER_VERTICAL
+        sw.setPadding(0, act.dp(10), 0, act.dp(10))
+        sw.addView(tv("开启阅读统计", 16f, Pal.text), LinearLayout.LayoutParams(0, -2, 1f))
+        val s = SwitchCompat(act)
+        s.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        s.isChecked = Tracker.enabled
+        s.setOnCheckedChangeListener { b, on ->
+            if (b.isPressed) {
+                Tracker.setEnabled(on)
+                render()
+            }
+        }
+        sw.addView(s)
+        box.addView(sw)
+        if (!Tracker.enabled) {
+            val n = tv("阅读统计已关闭,不再记录和显示阅读数据。重新开启后会继续记录。", 13f, Pal.sub)
+            n.setPadding(0, act.dp(8), 0, 0)
+            n.setLineSpacing(0f, 1.3f)
+            box.addView(n)
+            return
+        }
+        section("本周", true)
+        section("本月", false)
+        val r = LinearLayout(act)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(0, act.dp(28), 0, act.dp(14))
+        r.addView(tv("年度阅读报告", 16f, Pal.text), LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(tv("›", 18f, Pal.sub))
+        r.setOnClickListener { ReportDialog(act).show() }
+        box.addView(r)
     }
 }
 
@@ -108,11 +197,6 @@ class ReportDialog(private val act: AppCompatActivity) {
         }.show()
     }
 
-    private fun fmtTime(ms: Long): String {
-        val m = ms / 60000
-        return if (m >= 60) (m / 60).toString() + " 小时 " + (m % 60) + " 分" else m.toString() + " 分钟"
-    }
-
     private fun tv(t: String, size: Float, color: Int, bold: Boolean = false): TextView {
         val v = TextView(act)
         v.text = t
@@ -142,8 +226,7 @@ class ReportDialog(private val act: AppCompatActivity) {
             val r = LinearLayout(act)
             r.gravity = Gravity.CENTER_VERTICAL
             r.setPadding(0, act.dp(10), 0, act.dp(2))
-            val n = tv((i + 1).toString(), 18f, if (i < 3) green else gray, true)
-            r.addView(n, LinearLayout.LayoutParams(act.dp(30), -2))
+            r.addView(tv((i + 1).toString(), 18f, if (i < 3) green else gray, true), LinearLayout.LayoutParams(act.dp(30), -2))
             val name = tv(p.first, 15f, ink)
             name.maxLines = 1
             name.ellipsize = android.text.TextUtils.TruncateAt.END
@@ -164,7 +247,7 @@ class ReportDialog(private val act: AppCompatActivity) {
                 ms[k] = (ms[k] ?: 0L) + a.ms
             }
         }
-        return m.entries.sortedByDescending { it.value }.take(n).map { Pair(it.key, fmtTime(ms[it.key] ?: 0L)) }
+        return m.entries.sortedByDescending { it.value }.take(n).map { Pair(it.key, fmtDuration(ms[it.key] ?: 0L)) }
     }
 
     private fun render() {
@@ -176,7 +259,7 @@ class ReportDialog(private val act: AppCompatActivity) {
         head.orientation = LinearLayout.VERTICAL
         head.setPadding(act.dp(28), act.dp(36), act.dp(28), act.dp(8))
         head.addView(tv(if (key == "ALL") "我的阅读报告" else "$key 年度阅读报告", 26f, ink, true))
-        head.addView(tv("书叶集 · 听书与阅读的一年", 13f, gray).also { it.setPadding(0, act.dp(6), 0, 0) })
+        head.addView(tv("听书与阅读的一年", 13f, gray).also { it.setPadding(0, act.dp(6), 0, 0) })
         content.addView(head)
 
         val grid = LinearLayout(act)
@@ -196,11 +279,8 @@ class ReportDialog(private val act: AppCompatActivity) {
             cell(b, bn)
             grid.addView(row)
         }
-        big(
-            String.format(Locale.US, "%.2f 万字", y.chars / 10000.0), "阅读字数",
-            fmtTime(y.listenMs), "听书时长"
-        )
-        big(fmtTime(y.readMs), "看书时长", y.books.count { it.value.plays > 0 || it.value.ms > 0 }.toString() + " 本", "读过的书")
+        big(String.format(Locale.US, "%.2f 万字", y.chars / 10000.0), "阅读字数", fmtDuration(y.listenMs), "听书时长")
+        big(fmtDuration(y.readMs), "看书时长", y.books.count { it.value.plays > 0 || it.value.ms > 0 }.toString() + " 本", "读过的书")
         content.addView(grid)
 
         rankRows(section("最爱 CP · 前三"), rankBy(y, { listOf(it.cp) }, 3))
@@ -216,7 +296,7 @@ class ReportDialog(private val act: AppCompatActivity) {
             val p = Store.playlists.firstOrNull { it.id == e.key } ?: return@mapNotNull null
             Triple(p.name, e.value.plays, e.value.ms)
         }
-        rankRows(section("最爱书单 · 前三"), lists.sortedByDescending { it.third }.take(3).map { Pair(it.first, fmtTime(it.third)) })
+        rankRows(section("最爱书单 · 前三"), lists.sortedByDescending { it.third }.take(3).map { Pair(it.first, fmtDuration(it.third)) })
         rankRows(section("书单播放次数 · 前三"), lists.sortedByDescending { it.second }.take(3).map { Pair(it.first, it.second.toString() + " 次") })
 
         val foot = LinearLayout(act)
@@ -225,7 +305,8 @@ class ReportDialog(private val act: AppCompatActivity) {
         val lg = ImageView(act)
         lg.setImageResource(R.drawable.ic_ball)
         foot.addView(lg, LinearLayout.LayoutParams(act.dp(32), act.dp(32)))
-        val ft = tv("分享自——书叶集", 14f, gray)
+        val ft = tv("书叶集", 20f, green, true)
+        ft.letterSpacing = 0.08f
         ft.setPadding(act.dp(10), 0, 0, 0)
         foot.addView(ft)
         content.addView(foot, LinearLayout.LayoutParams(-1, -2))

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -28,7 +29,6 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.tabs.TabLayout
-import java.io.File
 import java.text.Collator
 import java.util.Locale
 import java.util.UUID
@@ -120,10 +120,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panelEmpty: TextView
     private val adapter = RowAdapter(rows, false)
     private val panelAdapter = RowAdapter(panelRows, true)
-    private var dropRow: Row? = null
-    private var hlView: View? = null
     private var dragMoved = false
+    private var dragBook: Book? = null
+    private var hoverRow: Row? = null
+    private var hoverView: View? = null
+    private var armed = false
+    private var lastCx = 0f
+    private var lastCy = 0f
     private var lastMiniId: String? = null
+
+    private val armRunnable = Runnable {
+        if (hoverRow is Row.B) {
+            armed = true
+            hoverView?.setBackgroundColor(Pal.hl)
+            hoverView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -253,8 +265,7 @@ class MainActivity : AppCompatActivity() {
                     h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
                     h.more.setColorFilter(Pal.sub)
                     h.title.text = r.mark.note
-                    h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章" +
-                        (if (r.mark.memo.isNotEmpty()) " · " + r.mark.memo else "")
+                    h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
                     h.more.setOnClickListener {
                         confirm("删除这个书签?") {
                             Store.bookmarks.removeAll { it.id == r.mark.id }
@@ -269,6 +280,50 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun clearHover() {
+        handler.removeCallbacks(armRunnable)
+        hoverView?.setBackgroundColor(Pal.bg)
+        hoverView = null
+        hoverRow = null
+        armed = false
+    }
+
+    private fun reorder(b: Book, cx: Float, cy: Float) {
+        if (Prefs.sort != 0) {
+            Toast.makeText(this, "当前不是手动顺序,请先在「排序」里选择「手动顺序」", Toast.LENGTH_LONG).show()
+            return
+        }
+        var best: View? = null
+        var bestD = Float.MAX_VALUE
+        var bestRow: Row? = null
+        for (i in 0 until list.childCount) {
+            val ch = list.getChildAt(i)
+            val p = list.getChildAdapterPosition(ch)
+            val row = rows.getOrNull(p) ?: continue
+            if (row is Row.B && row.book.id == b.id) continue
+            val dx = ch.left + ch.width / 2f - cx
+            val dy = ch.top + ch.height / 2f - cy
+            val d = dx * dx + dy * dy
+            if (d < bestD) {
+                bestD = d
+                best = ch
+                bestRow = row
+            }
+        }
+        val bv = best ?: return
+        Store.books.remove(b)
+        if (bestRow is Row.B) {
+            val before = if (gridMode()) cx < bv.left + bv.width / 2f else cy < bv.top + bv.height / 2f
+            val idx = Store.books.indexOf(bestRow.book).let { if (it < 0) 0 else it }
+            Store.books.add(if (before) idx else idx + 1, b)
+        } else {
+            val first = Store.books.indexOfFirst { it.folderId == null }
+            Store.books.add(if (first < 0) Store.books.size else first, b)
+        }
+        Store.save()
+        rebuild()
     }
 
     private val touch = ItemTouchHelper(object : ItemTouchHelper.Callback() {
@@ -289,7 +344,13 @@ class MainActivity : AppCompatActivity() {
 
         override fun onSelectedChanged(vh: RecyclerView.ViewHolder?, actionState: Int) {
             super.onSelectedChanged(vh, actionState)
-            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) dragMoved = false
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && vh != null) {
+                dragMoved = false
+                clearHover()
+                dragBook = (rows.getOrNull(vh.bindingAdapterPosition) as? Row.B)?.book
+                lastCx = vh.itemView.left + vh.itemView.width / 2f
+                lastCy = vh.itemView.top + vh.itemView.height / 2f
+            }
         }
 
         override fun onChildDraw(
@@ -297,50 +358,67 @@ class MainActivity : AppCompatActivity() {
             dX: Float, dY: Float, actionState: Int, isCurrentlyActive: Boolean
         ) {
             super.onChildDraw(c, rv, vh, dX, dY, actionState, isCurrentlyActive)
-            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
+            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG || !isCurrentlyActive) return
             if (Math.abs(dX) > dp(10) || Math.abs(dY) > dp(10)) dragMoved = true
             val cx = vh.itemView.left + dX + vh.itemView.width / 2f
             val cy = vh.itemView.top + dY + vh.itemView.height / 2f
+            lastCx = cx
+            lastCy = cy
             var found: View? = null
+            var frow: Row? = null
             for (i in 0 until rv.childCount) {
                 val ch = rv.getChildAt(i)
                 if (ch === vh.itemView) continue
-                if (cx >= ch.left && cx <= ch.right && cy >= ch.top + ch.translationY && cy <= ch.bottom + ch.translationY) {
-                    found = ch
+                if (cx >= ch.left && cx <= ch.right && cy >= ch.top && cy <= ch.bottom) {
+                    val row = rows.getOrNull(rv.getChildAdapterPosition(ch))
+                    if (row is Row.F || row is Row.B) {
+                        found = ch
+                        frow = row
+                    }
                     break
                 }
             }
-            val pos = if (found != null) rv.getChildAdapterPosition(found) else -1
-            val row = if (pos in rows.indices) rows[pos] else null
-            val isTarget = row is Row.F || row is Row.B
-            val newHl = if (isTarget) found else null
-            if (hlView !== newHl) {
-                hlView?.setBackgroundColor(Pal.bg)
-                hlView = newHl
-                hlView?.setBackgroundColor(Pal.hl)
+            if (found == null) {
+                if (hoverRow != null) clearHover()
+                return
             }
-            dropRow = if (isTarget) row else null
+            val same = when {
+                hoverRow is Row.F && frow is Row.F -> (hoverRow as Row.F).folder.id == frow.folder.id
+                hoverRow is Row.B && frow is Row.B -> (hoverRow as Row.B).book.id == frow.book.id
+                else -> false
+            }
+            if (!same) {
+                clearHover()
+                hoverRow = frow
+                hoverView = found
+                if (frow is Row.F) {
+                    found.setBackgroundColor(Pal.hl)
+                } else {
+                    handler.postDelayed(armRunnable, 700)
+                }
+            }
         }
 
         override fun clearView(rv: RecyclerView, vh: RecyclerView.ViewHolder) {
             super.clearView(rv, vh)
-            hlView?.setBackgroundColor(Pal.bg)
-            hlView = null
-            val d = dropRow
-            dropRow = null
-            val r = rows.getOrNull(vh.bindingAdapterPosition)
-            if (r is Row.B) {
-                val b = r.book
-                when {
-                    d is Row.F -> rv.post {
-                        Store.moveToFolder(b, d.folder.id)
-                        Store.save()
-                        rebuild()
-                        Toast.makeText(this@MainActivity, "已放入「" + d.folder.name + "」", Toast.LENGTH_SHORT).show()
-                    }
-                    d is Row.B && d.book.id != b.id -> rv.post { mergeDialog(b, d.book) }
-                    !dragMoved -> rv.post { enterEdit(b.id) }
+            val tgt = hoverRow
+            val wasArmed = armed
+            val cx = lastCx
+            val cy = lastCy
+            val b = dragBook
+            clearHover()
+            dragBook = null
+            if (b == null) return
+            when {
+                tgt is Row.F -> rv.post {
+                    Store.moveToFolder(b, tgt.folder.id)
+                    Store.save()
+                    rebuild()
+                    Toast.makeText(this@MainActivity, "已放入「" + tgt.folder.name + "」", Toast.LENGTH_SHORT).show()
                 }
+                tgt is Row.B && wasArmed && tgt.book.id != b.id -> rv.post { mergeDialog(b, tgt.book) }
+                !dragMoved -> rv.post { enterEdit(b.id) }
+                else -> rv.post { reorder(b, cx, cy) }
             }
         }
     })
@@ -449,13 +527,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun setSearchVisible(show: Boolean) {
         searchBox.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show) {
-            if (query.isNotEmpty() || adv != null) {
-                query = ""
-                adv = null
-                searchRow.setText("")
-                if (this::list.isInitialized) rebuild()
-            }
+        if (!show && (query.isNotEmpty() || adv != null)) {
+            query = ""
+            adv = null
+            searchRow.setText("")
+            if (this::list.isInitialized) rebuild()
         }
     }
 
@@ -927,6 +1003,11 @@ class MainActivity : AppCompatActivity() {
         nav.visibility = if (editMode) View.GONE else View.VISIBLE
         divider.visibility = if (editMode) View.GONE else View.VISIBLE
         editBar.visibility = if (editMode) View.VISIBLE else View.GONE
+        if (editMode) {
+            editHeader.post { shellRoot.setPadding(0, editHeader.height, 0, 0) }
+        } else {
+            shellRoot.setPadding(0, 0, 0, 0)
+        }
         panelList.setPadding(dp(12), dp(4), dp(12), if (editMode) dp(150) else dp(16))
         list.setPadding(dp(12), dp(4), dp(12), if (editMode) dp(150) else dp(16))
         updateMini()
@@ -1089,7 +1170,8 @@ class MainActivity : AppCompatActivity() {
                     markColor = it
                     rebuild()
                 })
-                for (m in Store.bookmarks.filter { markColor < 0 || it.color == markColor }.sortedByDescending { it.time }) {
+                for (m in Store.bookmarks.filter { it.color != THOUGHT_COLOR && (markColor < 0 || it.color == markColor) }
+                    .sortedByDescending { it.time }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }
             }

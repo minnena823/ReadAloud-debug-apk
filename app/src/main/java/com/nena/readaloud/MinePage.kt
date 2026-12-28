@@ -8,8 +8,6 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
-import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 
 class MinePage(
@@ -51,8 +49,7 @@ class MinePage(
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
         r.setPadding(0, act.dp(16), 0, act.dp(16))
-        val l = tv(label, 15f, Pal.text)
-        r.addView(l, LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(tv(label, 15f, Pal.text), LinearLayout.LayoutParams(0, -2, 1f))
         if (value != null) r.addView(tv(value, 14f, Pal.sub))
         if (click != null) r.setOnClickListener { click() }
         return r
@@ -82,7 +79,7 @@ class MinePage(
         c1.addView(tv("我的收听", 15f, Pal.sub))
         val nums = LinearLayout(act)
         nums.orientation = LinearLayout.HORIZONTAL
-        nums.setPadding(0, act.dp(12), 0, 0)
+        nums.setPadding(0, act.dp(12), 0, act.dp(8))
         fun cell(num: String, label: String) {
             val col = LinearLayout(act)
             col.orientation = LinearLayout.VERTICAL
@@ -95,26 +92,6 @@ class MinePage(
         cell(String.format(Locale.US, "%.2f", st.readChars / 10000.0), "累计字数(万)")
         cell(String.format(Locale.US, "%.1f", st.listenMs / 3600000.0), "累计时长(小时)")
         c1.addView(nums)
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val cal = Calendar.getInstance()
-        var week = 0L
-        for (i in 0 until 7) {
-            week += st.dailyMs[fmt.format(cal.time)] ?: 0L
-            cal.add(Calendar.DAY_OF_YEAR, -1)
-        }
-        val tags = Store.books.flatMap { it.tags }.distinct().size
-        val authors = Store.books.map { it.author }.filter { it.isNotBlank() }.distinct().size
-        val cps = Store.books.map { it.cp }.filter { it.isNotBlank() }.distinct().size
-        val sub = tv(
-            "本周收听 " + (week / 60000) + " 分钟  ·  书架 " + Store.books.size + " 本\n" +
-                "标签 " + tags + " 个  ·  作者 " + authors + " 位  ·  CP " + cps + " 个",
-            13f, Pal.sub
-        )
-        sub.setLineSpacing(0f, 1.3f)
-        sub.setPadding(0, act.dp(12), 0, act.dp(4))
-        c1.addView(sub)
-        c1.addView(row("书库统计(标签 / 作者 / CP)", "›") { LibraryStats.show(act) })
-        c1.addView(row("年度阅读报告", "›") { ReportDialog(act).show() })
         box.addView(c1)
 
         val c2 = card()
@@ -131,6 +108,7 @@ class MinePage(
             Prefs.view = 1 - Prefs.view
             onChanged()
         })
+        c2.addView(row("阅读统计", "›") { ReadingStatsDialog(act).show() })
         c2.addView(row("关于", "书叶集 Vleaf") {
             AlertDialog.Builder(act).setTitle("书叶集 Vleaf")
                 .setMessage("导入 epub / txt,按句朗读,离线语音库。\n版本 1.9")

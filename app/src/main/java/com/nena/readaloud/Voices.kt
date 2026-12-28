@@ -84,7 +84,7 @@ object Voices {
         Speaker(21, "bf_emma(英式女)", "en"), Speaker(26, "bm_george(英式男)", "en")
     )
 
-    val list = listOf(
+    private val all = listOf(
         VoiceModel(
             "kokoro-multi-lang-v1_0", "Kokoro 多语种 v1.0", "kokoro", listOf("zh", "en", "ja"), "约 330MB 以上",
             "中文和英文效果最好,有 8 个中文声音。日语声音为实验性,假名朗读尚可,汉字读音可能不准。",
@@ -116,6 +116,9 @@ object Voices {
             "英文男声,音质较高。"
         )
     )
+
+    // 所有 Kokoro 音库排在最下面,其余保持原有相对顺序(sortedBy 是稳定排序)
+    val list: List<VoiceModel> = all.sortedBy { if (it.type == "kokoro") 1 else 0 }
 
     fun find(id: String): VoiceModel? = list.firstOrNull { it.id == id }
 

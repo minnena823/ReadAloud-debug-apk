@@ -6,7 +6,10 @@ import android.os.Looper
 import android.os.SystemClock
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 object Tracker {
     class Agg {
@@ -22,11 +25,22 @@ object Tracker {
         val lists = HashMap<String, Agg>()
     }
 
+    class Day {
+        var chars = 0L
+        var ms = 0L
+        val books = HashMap<String, Long>()
+        val lists = HashMap<String, Long>()
+    }
+
     val years = LinkedHashMap<String, Year>()
+    val daily = HashMap<String, Day>()
     var activePlaylist: String? = null
     var readerBook: String? = null
+    var enabled = true
     private lateinit var file: File
+    private lateinit var appCtx: Context
     private val h = Handler(Looper.getMainLooper())
+    private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private var started = false
     private var lastTick = 0L
     private var lastChars = -1L
@@ -37,12 +51,20 @@ object Tracker {
     private var lastSave = 0L
 
     fun yearKey(): String = Calendar.getInstance().get(Calendar.YEAR).toString()
-
     fun year(k: String = yearKey()): Year = years.getOrPut(k) { Year() }
+    fun dayKey(t: Long = System.currentTimeMillis()): String = dayFmt.format(Date(t))
+
+    fun setEnabled(on: Boolean) {
+        enabled = on
+        appCtx.getSharedPreferences("vleaf", Context.MODE_PRIVATE).edit().putBoolean("stats_on", on).apply()
+        lastTick = 0L
+    }
 
     fun start(ctx: Context) {
         if (started) return
         started = true
+        appCtx = ctx.applicationContext
+        enabled = appCtx.getSharedPreferences("vleaf", Context.MODE_PRIVATE).getBoolean("stats_on", true)
         file = File(ctx.filesDir, "tracker.json")
         load()
         h.postDelayed(object : Runnable {
@@ -66,7 +88,7 @@ object Tracker {
 
     fun readStart(id: String) {
         readerBook = id
-        if (session(id)) {
+        if (enabled && session(id)) {
             year().books.getOrPut(id) { Agg() }.plays++
             dirty = true
         }
@@ -81,20 +103,26 @@ object Tracker {
         val now = SystemClock.elapsedRealtime()
         val dt = if (lastTick == 0L) 0L else minOf(now - lastTick, 5000L)
         lastTick = now
-        val y = year()
-        val s = SpeakService.instance
         val chars = Store.stats.readChars
-        if (lastChars >= 0 && chars > lastChars) {
-            y.chars += chars - lastChars
+        val delta = if (lastChars >= 0 && chars > lastChars) chars - lastChars else 0L
+        lastChars = chars
+        if (!enabled) return
+        val y = year()
+        val d = daily.getOrPut(dayKey()) { Day() }
+        if (delta > 0) {
+            y.chars += delta
+            d.chars += delta
             dirty = true
         }
-        lastChars = chars
+        val s = SpeakService.instance
         if (s != null && s.playing) {
             val b = s.book
             y.listenMs += dt
+            d.ms += dt
             if (b != null) {
                 val a = y.books.getOrPut(b.id) { Agg() }
                 a.ms += dt
+                d.books[b.id] = (d.books[b.id] ?: 0L) + dt
                 if (session(b.id)) a.plays++
                 lastActive = now
             }
@@ -102,6 +130,7 @@ object Tracker {
             if (pid != null) {
                 val la = y.lists.getOrPut(pid) { Agg() }
                 la.ms += dt
+                d.lists[pid] = (d.lists[pid] ?: 0L) + dt
                 if (pid != lastList) la.plays++
                 lastList = pid
             } else {
@@ -113,7 +142,9 @@ object Tracker {
             val rb = readerBook
             if (rb != null) {
                 y.readMs += dt
+                d.ms += dt
                 y.books.getOrPut(rb) { Agg() }.ms += dt
+                d.books[rb] = (d.books[rb] ?: 0L) + dt
                 lastActive = now
                 dirty = true
             }
@@ -127,6 +158,7 @@ object Tracker {
         lastSave = SystemClock.elapsedRealtime()
         try {
             val o = JSONObject()
+            val yj = JSONObject()
             for ((k, y) in years) {
                 val j = JSONObject().put("chars", y.chars).put("listenMs", y.listenMs).put("readMs", y.readMs)
                 val bj = JSONObject()
@@ -134,8 +166,22 @@ object Tracker {
                 val lj = JSONObject()
                 for ((id, a) in y.lists) lj.put(id, JSONObject().put("p", a.plays).put("m", a.ms))
                 j.put("books", bj).put("lists", lj)
-                o.put(k, j)
+                yj.put(k, j)
             }
+            o.put("years", yj)
+            val dj = JSONObject()
+            val keep = daily.keys.sortedDescending().take(400).toSet()
+            for ((k, d) in daily) {
+                if (k !in keep) continue
+                val j = JSONObject().put("chars", d.chars).put("ms", d.ms)
+                val bj = JSONObject()
+                for ((id, v) in d.books) bj.put(id, v)
+                val lj = JSONObject()
+                for ((id, v) in d.lists) lj.put(id, v)
+                j.put("books", bj).put("lists", lj)
+                dj.put(k, j)
+            }
+            o.put("daily", dj)
             file.writeText(o.toString())
         } catch (e: Exception) {
         }
@@ -144,10 +190,12 @@ object Tracker {
     private fun load() {
         try {
             if (!file.exists()) return
-            val o = JSONObject(file.readText())
+            val root = JSONObject(file.readText())
+            val o = root.optJSONObject("years") ?: root
             val ks = o.keys()
             while (ks.hasNext()) {
                 val k = ks.next()
+                if (k == "daily" || k == "years") continue
                 val j = o.getJSONObject(k)
                 val y = Year()
                 y.chars = j.optLong("chars")
@@ -168,11 +216,32 @@ object Tracker {
                 fill(j.optJSONObject("lists"), y.lists)
                 years[k] = y
             }
+            val dj = root.optJSONObject("daily")
+            if (dj != null) {
+                val dk = dj.keys()
+                while (dk.hasNext()) {
+                    val k = dk.next()
+                    val j = dj.getJSONObject(k)
+                    val d = Day()
+                    d.chars = j.optLong("chars")
+                    d.ms = j.optLong("ms")
+                    fun fillL(src: JSONObject?, dst: HashMap<String, Long>) {
+                        if (src == null) return
+                        val it = src.keys()
+                        while (it.hasNext()) {
+                            val id = it.next()
+                            dst[id] = src.optLong(id)
+                        }
+                    }
+                    fillL(j.optJSONObject("books"), d.books)
+                    fillL(j.optJSONObject("lists"), d.lists)
+                    daily[k] = d
+                }
+            }
         } catch (e: Exception) {
         }
     }
 
-    // ---------- queries ----------
     fun merged(key: String): Year {
         if (key != "ALL") return years[key] ?: Year()
         val all = Year()
@@ -198,5 +267,22 @@ object Tracker {
         val ks = HashSet(years.keys)
         ks.add(yearKey())
         return ks.sortedDescending()
+    }
+
+    fun range(week: Boolean): Day {
+        val out = Day()
+        val cal = Calendar.getInstance()
+        val n = if (week) 7 else cal.get(Calendar.DAY_OF_MONTH)
+        for (i in 0 until n) {
+            val d = daily[dayFmt.format(cal.time)]
+            if (d != null) {
+                out.chars += d.chars
+                out.ms += d.ms
+                for ((k, v) in d.books) out.books[k] = (out.books[k] ?: 0L) + v
+                for ((k, v) in d.lists) out.lists[k] = (out.lists[k] ?: 0L) + v
+            }
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return out
     }
 }
