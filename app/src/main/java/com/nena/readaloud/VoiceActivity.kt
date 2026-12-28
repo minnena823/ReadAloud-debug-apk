@@ -6,8 +6,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -15,13 +15,19 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.tabs.TabLayout
 
 class VoiceActivity : AppCompatActivity() {
     private lateinit var box: LinearLayout
+    private lateinit var root: LinearLayout
+    private lateinit var titleBar: LinearLayout
+    private lateinit var tabs: TabLayout
     private val ui = Handler(Looper.getMainLooper())
     private val status = HashMap<String, String>()
     private var pendingImport: VoiceModel? = null
     private var lastTick = 0L
+    private val keys = listOf("zh", "ja", "en")
+    private var cur = "zh"
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val m = pendingImport
@@ -33,21 +39,42 @@ class VoiceActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this)
+        root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(0xFFFFFFFF.toInt())
-        val bar = TextView(this)
-        bar.text = "←  语音库(离线音源)"
-        bar.textSize = 18f
-        bar.setTextColor(0xFFFFFFFF.toInt())
-        bar.setBackgroundColor(0xFF1E88E5.toInt())
-        bar.setPadding(dp(16), dp(16), dp(16), dp(16))
-        bar.setOnClickListener { finish() }
-        root.addView(bar)
+        titleBar = LinearLayout(this)
+        titleBar.orientation = LinearLayout.HORIZONTAL
+        titleBar.gravity = Gravity.CENTER_VERTICAL
+        titleBar.setPadding(dp(8), dp(12), dp(16), dp(4))
+        val back = icon(R.drawable.ic_back, Pal.text, 44)
+        back.setPadding(dp(10), dp(10), dp(10), dp(10))
+        back.setOnClickListener { finish() }
+        titleBar.addView(back, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val t = TextView(this)
+        t.text = "语音库"
+        t.textSize = 22f
+        t.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        t.setTextColor(Pal.text)
+        titleBar.addView(t)
+        root.addView(titleBar)
+        tabs = TabLayout(this)
+        tabs.tabMode = TabLayout.MODE_FIXED
+        tabs.setSelectedTabIndicatorHeight(dp(2))
+        tabs.tabRippleColor = null
+        for (k in keys) tabs.addTab(tabs.newTab().setText(langNames[k]))
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                cur = keys[tab.position]
+                render()
+            }
+
+            override fun onTabUnselected(tab: TabLayout.Tab) {}
+            override fun onTabReselected(tab: TabLayout.Tab) {}
+        })
+        root.addView(tabs)
         val sv = ScrollView(this)
         box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(12), dp(8), dp(12), dp(24))
+        box.setPadding(dp(20), dp(8), dp(20), dp(32))
         sv.addView(box)
         root.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -62,80 +89,121 @@ class VoiceActivity : AppCompatActivity() {
         return v
     }
 
-    private fun btn(t: String, w: Float = 1f, click: () -> Unit): Button {
-        val b = Button(this)
-        b.text = t
-        b.textSize = 12f
-        b.isAllCaps = false
-        b.setOnClickListener { click() }
-        b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, w)
-        return b
+    private fun link(t: String, click: () -> Unit): TextView {
+        val v = tv(t, 14f, Pal.accent)
+        v.setPadding(dp(12), dp(8), dp(0), dp(8))
+        v.setOnClickListener { click() }
+        return v
+    }
+
+    private fun section(t: String): TextView {
+        val v = tv(t, 13f, Pal.sub)
+        v.setPadding(0, dp(20), 0, dp(6))
+        return v
+    }
+
+    private fun voiceRow(title: String, sub: String, selected: Boolean, onPreview: (() -> Unit)?, onPick: () -> Unit): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, dp(12), 0, dp(12))
+        val dot = View(this)
+        val g = android.graphics.drawable.GradientDrawable()
+        g.shape = android.graphics.drawable.GradientDrawable.OVAL
+        if (selected) g.setColor(Pal.accent) else g.setStroke(dp(2), Pal.sub)
+        dot.background = g
+        row.addView(dot, LinearLayout.LayoutParams(dp(16), dp(16)))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(14), 0, dp(8), 0)
+        col.addView(tv(title, 15f, Pal.text))
+        if (sub.isNotEmpty()) {
+            val s = tv(sub, 12f, Pal.sub)
+            s.setPadding(0, dp(2), 0, 0)
+            col.addView(s)
+        }
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        if (onPreview != null) row.addView(link("试听") { onPreview() })
+        row.setOnClickListener { onPick() }
+        return row
     }
 
     private fun render() {
+        val k = cur
+        window.statusBarColor = Pal.bg
+        root.setBackgroundColor(Pal.bg)
+        tabs.setBackgroundColor(Pal.bg)
+        tabs.setTabTextColors(Pal.sub, Pal.text)
+        tabs.setSelectedTabIndicatorColor(Pal.accent)
         box.removeAllViews()
-        val head = tv(
-            "朗读语音优先级:为每种语言选一个离线音库;没有选择时使用手机系统语音(Google 等)。\n" +
-                "离线音库下载后完全不需要网络。",
-            13f, 0xFF555555.toInt()
-        )
-        head.setPadding(0, dp(4), 0, dp(8))
-        box.addView(head)
-        for (k in listOf("zh", "ja", "en")) {
-            val id = Prefs.voice(k)
-            val m = Voices.find(id)
-            val sp = m?.speakers?.firstOrNull { it.sid == Prefs.sid(k) }?.name ?: ""
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            row.gravity = Gravity.CENTER_VERTICAL
-            val t = tv(
-                langNames[k] + ":" + (if (m == null) "系统语音" else m.name + (if (sp.isNotEmpty()) " / $sp" else "")),
-                14f, 0xFF222222.toInt()
-            )
-            t.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 3f)
-            row.addView(t)
-            row.addView(btn("改回系统", 1.2f) {
+
+        box.addView(section("选择" + langNames[k] + "朗读声音"))
+        box.addView(
+            voiceRow("系统语音", "使用手机自带语音(Google 等)", Prefs.voice(k).isEmpty() || Voices.find(Prefs.voice(k)) == null, null) {
                 Prefs.setVoice(k, "")
                 SpeakService.instance?.voiceChanged()
                 render()
-            })
-            box.addView(row)
-        }
-        val mirror = btn("修改下载地址前缀(下载慢或失败时用)") { mirrorDialog() }
-        mirror.layoutParams = LinearLayout.LayoutParams(-1, -2)
-        box.addView(mirror)
-        val hfBtn = btn("修改 HuggingFace 地址(日语音库用,可换镜像)") { hfDialog() }
-        hfBtn.layoutParams = LinearLayout.LayoutParams(-1, -2)
-        box.addView(hfBtn)
-
+            }
+        )
+        var any = false
         for (m in Voices.list) {
+            if (k !in m.langs || !Voices.installed(this, m)) continue
+            any = true
+            val sps = m.speakers.filter { it.lang == k }
+            if (sps.isEmpty()) {
+                val sid = Voices.defaultSid(m, k)
+                box.addView(
+                    voiceRow(m.name, "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }
+                )
+            } else {
+                for (sp in sps) {
+                    box.addView(
+                        voiceRow(sp.name, m.name, Prefs.voice(k) == m.id && Prefs.sid(k) == sp.sid, { preview(m, k, sp.sid) }) {
+                            apply(k, m, sp.sid)
+                        }
+                    )
+                }
+            }
+        }
+        if (!any) {
+            val h = tv("还没有下载" + langNames[k] + "的离线音库。下载后,里面的声音会自动出现在上面,点一下即可使用。", 13f, Pal.sub)
+            h.setPadding(0, dp(8), 0, 0)
+            h.setLineSpacing(0f, 1.2f)
+            box.addView(h)
+        }
+
+        box.addView(section("音库管理"))
+        for (m in Voices.list) {
+            if (k !in m.langs) continue
+            val inst = Voices.installed(this, m)
             val card = LinearLayout(this)
             card.orientation = LinearLayout.VERTICAL
-            card.setBackgroundResource(R.drawable.card_bg)
-            card.setPadding(dp(12), dp(10), dp(12), dp(10))
+            card.background = Pal.round(Pal.card, dp(12).toFloat())
+            card.setPadding(dp(16), dp(14), dp(16), dp(8))
             val lp = LinearLayout.LayoutParams(-1, -2)
-            lp.topMargin = dp(10)
+            lp.bottomMargin = dp(12)
             card.layoutParams = lp
-            val inst = Voices.installed(this, m)
-            card.addView(tv(m.name + "  (" + m.size + ")", 16f, 0xFF111111.toInt()))
-            card.addView(tv("语言:" + m.langs.joinToString("、") { langNames[it] ?: it }, 12f, 0xFF777777.toInt()))
-            card.addView(tv(m.desc, 13f, 0xFF444444.toInt()))
+            card.addView(tv(m.name, 15f, Pal.text))
+            card.addView(tv(m.size, 12f, Pal.sub))
+            val d = tv(m.desc, 13f, Pal.sub)
+            d.setPadding(0, dp(6), 0, dp(6))
+            d.setLineSpacing(0f, 1.15f)
+            card.addView(d)
             val st = status[m.id] ?: (if (inst) "已安装" else "未下载")
-            card.addView(tv("状态:$st", 13f, if (inst) 0xFF2E7D32.toInt() else 0xFFB26A00.toInt()))
+            card.addView(tv(st, 13f, if (inst) Pal.accent else 0xFFB26A00.toInt()))
             val r1 = LinearLayout(this)
             r1.orientation = LinearLayout.HORIZONTAL
+            r1.gravity = Gravity.END
             if (!inst) {
-                r1.addView(btn("下载") { startDownload(m) })
                 if (m.type != "piperplus") {
-                    r1.addView(btn("导入本地包") {
+                    r1.addView(link("导入本地包") {
                         pendingImport = m
                         pick.launch(arrayOf("*/*"))
                     })
                 }
+                r1.addView(link("下载") { startDownload(m) })
             } else {
-                r1.addView(btn("设为默认…") { chooseDefault(m) })
-                r1.addView(btn("试听") { preview(m) })
-                r1.addView(btn("删除") {
+                r1.addView(link("删除") {
                     AlertDialog.Builder(this).setMessage("删除「${m.name}」?").setPositiveButton("删除") { _, _ ->
                         Voices.delete(this, m)
                         SpeakService.instance?.voiceChanged()
@@ -147,6 +215,13 @@ class VoiceActivity : AppCompatActivity() {
             card.addView(r1)
             box.addView(card)
         }
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.setPadding(0, dp(8), 0, 0)
+        row.addView(link("下载地址前缀") { mirrorDialog() })
+        row.addView(link("HuggingFace 地址(日语)") { hfDialog() })
+        box.addView(row)
     }
 
     private fun mirrorDialog() {
@@ -231,21 +306,6 @@ class VoiceActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun chooseDefault(m: VoiceModel) {
-        val labels = m.langs.map { "用于" + (langNames[it] ?: it) }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("「${m.name}」设为…").setItems(labels) { _, w ->
-            val k = m.langs[w]
-            val sps = m.speakers.filter { it.lang == k }
-            if (sps.isEmpty()) {
-                apply(k, m, 0)
-            } else {
-                AlertDialog.Builder(this).setTitle("选择声音").setItems(sps.map { it.name }.toTypedArray()) { _, i ->
-                    apply(k, m, sps[i].sid)
-                }.show()
-            }
-        }.setNegativeButton("取消", null).show()
-    }
-
     private fun apply(k: String, m: VoiceModel, sid: Int) {
         Prefs.setVoice(k, m.id)
         Prefs.setSid(k, sid)
@@ -254,17 +314,14 @@ class VoiceActivity : AppCompatActivity() {
         render()
     }
 
-    private fun preview(m: VoiceModel) {
+    private fun preview(m: VoiceModel, key: String, sid: Int) {
         if (Voices.busyId.isNotEmpty()) {
             Toast.makeText(this, "请等当前任务结束", Toast.LENGTH_SHORT).show()
             return
         }
         Voices.busyId = m.id
-        status[m.id] = "加载并试听中…"
-        render()
+        Toast.makeText(this, "加载并试听中…", Toast.LENGTH_SHORT).show()
         val app = applicationContext
-        val key = m.langs.firstOrNull { Prefs.voice(it) == m.id } ?: m.langs[0]
-        val sid = if (Prefs.voice(key) == m.id) Prefs.sid(key) else Voices.defaultSid(m, key)
         val text = when (key) {
             "ja" -> "こんにちは、これはオフライン音声の試聴です。"
             "en" -> "Hello, this is a preview of the offline voice."
@@ -295,8 +352,7 @@ class VoiceActivity : AppCompatActivity() {
             }
             Voices.busyId = ""
             ui.post {
-                if (err.isEmpty()) status.remove(m.id) else status[m.id] = "试听失败:$err"
-                if (!isFinishing) render()
+                if (err.isNotEmpty()) Toast.makeText(this, "试听失败:$err", Toast.LENGTH_LONG).show()
             }
         }.start()
     }

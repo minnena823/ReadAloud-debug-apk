@@ -266,7 +266,7 @@ object Prefs {
         get() = sp.getInt("theme", 0)
         set(v) { sp.edit().putInt("theme", v).apply() }
 
-    val LANGS = listOf("自动识别", "中文(简体)", "中文(繁体)", "日本語", "English", "한국어")
+    val LANGS = listOf("自动识别", "简体中文", "繁体中文", "日语", "英语", "韩语")
 
     fun locale(): Locale? = when (lang) {
         1 -> Locale.SIMPLIFIED_CHINESE

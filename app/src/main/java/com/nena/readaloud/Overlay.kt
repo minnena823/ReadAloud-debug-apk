@@ -22,8 +22,7 @@ class Overlay(private val svc: SpeakService) {
     private var ball: TextView? = null
     private var ballLp: WindowManager.LayoutParams? = null
     private var menu: FrameLayout? = null
-    private var playView: TextView? = null
-    private var favView: TextView? = null
+    private var playView: android.widget.ImageView? = null
     private val rates = floatArrayOf(1.0f, 1.2f, 1.5f, 1.8f, 2.0f, 0.8f)
     val shown: Boolean get() = ball != null
 
@@ -118,16 +117,39 @@ class Overlay(private val svc: SpeakService) {
         a.start()
     }
 
-    private fun item(label: String, bg: Int, fg: Int, size: Int, click: () -> Unit): TextView {
-        val t = TextView(svc)
-        t.text = label
-        t.gravity = Gravity.CENTER
-        t.textSize = if (label.length > 2) 13f else 20f
-        t.setTextColor(fg)
-        t.background = circle(bg)
-        t.setOnClickListener { click() }
-        t.layoutParams = FrameLayout.LayoutParams(size, size)
-        return t
+    private fun entry(
+        res: Int, text: String?, label: String, bg: Int, fg: Int, click: (View) -> Unit
+    ): Pair<LinearLayout, View> {
+        val size = dp(62)
+        val col = LinearLayout(svc)
+        col.orientation = LinearLayout.VERTICAL
+        col.gravity = Gravity.CENTER_HORIZONTAL
+        val circleView: View
+        if (text != null) {
+            val t = TextView(svc)
+            t.text = text
+            t.gravity = Gravity.CENTER
+            t.textSize = 15f
+            t.setTextColor(fg)
+            circleView = t
+        } else {
+            val iv = android.widget.ImageView(svc)
+            iv.setImageResource(res)
+            iv.setColorFilter(fg)
+            iv.setPadding(dp(18), dp(18), dp(18), dp(18))
+            circleView = iv
+        }
+        circleView.background = circle(bg)
+        circleView.setOnClickListener { click(circleView) }
+        col.addView(circleView, LinearLayout.LayoutParams(size, size))
+        val lb = TextView(svc)
+        lb.text = label
+        lb.textSize = 12f
+        lb.setTextColor(Color.WHITE)
+        lb.gravity = Gravity.CENTER
+        lb.setPadding(0, dp(6), 0, 0)
+        col.addView(lb)
+        return Pair(col, circleView)
     }
 
     private fun openMenu() {
@@ -135,72 +157,64 @@ class Overlay(private val svc: SpeakService) {
         val b = ball ?: return
         val lp0 = ballLp ?: return
         val dm = svc.resources.displayMetrics
-        val big = dp(52)
         val root = FrameLayout(svc)
-        root.setBackgroundColor(0xAA000000.toInt())
+        root.setBackgroundColor(0xB3000000.toInt())
         root.setOnClickListener { closeMenu() }
 
         val cx = lp0.x + b.width / 2
-        val cy = lp0.y + b.height / 2 + dp(12)
+        val cy = lp0.y + b.height / 2
         val onRight = cx > dm.widthPixels / 2
+        val accent = 0xFF1F7A6D.toInt()
+        val items = ArrayList<LinearLayout>()
 
-        val actions = ArrayList<TextView>()
-        val playT = item(if (svc.playing) "⏸" else "▶", 0xFFE53935.toInt(), Color.WHITE, big) {
+        val play = entry(
+            if (svc.playing) R.drawable.ic_pause else R.drawable.ic_play, null, "播放", accent, Color.WHITE
+        ) {
             if (svc.book == null) {
                 Toast.makeText(svc, "先在 app 里打开一本书", Toast.LENGTH_SHORT).show()
-                svc.openReader()
                 closeMenu()
+                svc.openReader()
             } else {
                 svc.toggle()
             }
         }
-        playView = playT
-        actions.add(playT)
-        actions.add(item("⏮", Color.WHITE, 0xFF222222.toInt(), big) { svc.stepSent(-1) })
-        actions.add(item("⏭", Color.WHITE, 0xFF222222.toInt(), big) { svc.stepSent(1) })
-        val fav = item(if (svc.book?.favorite == true) "♥" else "♡", Color.WHITE, 0xFFE53935.toInt(), big) {
-            val f = svc.toggleFavorite()
-            favView?.text = if (f) "♥" else "♡"
-        }
-        favView = fav
-        actions.add(fav)
-        val speed = item(String.format("%.1fx", Prefs.rate), Color.WHITE, 0xFF222222.toInt(), big) {}
-        speed.setOnClickListener {
+        playView = play.second as? android.widget.ImageView
+        items.add(play.first)
+        val speed = entry(0, String.format("%.1fx", Prefs.rate), "语速", Color.WHITE, 0xFF222222.toInt()) { v ->
             var idx = rates.indexOfFirst { Math.abs(it - Prefs.rate) < 0.05f }
             idx = (idx + 1) % rates.size
             Prefs.rate = rates[idx]
-            speed.text = String.format("%.1fx", Prefs.rate)
+            (v as TextView).text = String.format("%.1fx", Prefs.rate)
             svc.applyParams()
         }
-        actions.add(speed)
-        actions.add(item("📖", Color.WHITE, 0xFF222222.toInt(), big) {
+        items.add(speed.first)
+        items.add(entry(R.drawable.ic_shelf, null, "回到阅读", Color.WHITE, 0xFF222222.toInt()) {
             closeMenu()
             svc.openReader()
-        })
-        actions.add(item("关", Color.WHITE, 0xFF222222.toInt(), big) {
+        }.first)
+        items.add(entry(R.drawable.ic_close, null, "关闭悬浮窗", Color.WHITE, 0xFF222222.toInt()) {
             Prefs.overlay = false
             svc.setOverlay(false)
-        })
+        }.first)
 
-        val n = actions.size
-        val radius = dp(120).toFloat()
-        for ((i, v) in actions.withIndex()) {
-            val deg = 110.0 + (140.0 * i / (n - 1))
-            val rad = Math.toRadians(deg)
-            val dx = (cos(rad) * radius).toFloat() * (if (onRight) 1f else -1f)
-            val dy = (-sin(rad) * radius).toFloat()
-            val px = (cx + dx - big / 2).toInt().coerceIn(0, dm.widthPixels - big)
-            val py = (cy + dy - big / 2).toInt().coerceIn(0, dm.heightPixels - big)
-            val lp = v.layoutParams as FrameLayout.LayoutParams
+        val n = items.size
+        val w = dp(84)
+        val h = dp(96)
+        val radius = dp(150).toFloat()
+        val span = 140.0
+        val dirX = if (onRight) -1.0 else 1.0
+        for ((i, v) in items.withIndex()) {
+            val ang = Math.toRadians(-span / 2 + span * i / (n - 1))
+            val fx = (cx + dirX * radius * cos(ang) + dirX * dp(10)).toFloat()
+            val fy = (cy + radius * sin(ang)).toFloat()
+            val px = (fx - w / 2f).toInt().coerceIn(dp(8), dm.widthPixels - w - dp(8))
+            val py = (fy - h / 2f).toInt().coerceIn(dp(40), dm.heightPixels - h - dp(40))
+            val lp = FrameLayout.LayoutParams(w, h)
             lp.leftMargin = px
             lp.topMargin = py
-            root.addView(v, lp)
+            v.layoutParams = lp
+            root.addView(v)
         }
-        val center = item("收", 0xFF1E88E5.toInt(), Color.WHITE, dp(46)) { closeMenu() }
-        val clp = center.layoutParams as FrameLayout.LayoutParams
-        clp.leftMargin = (lp0.x).coerceIn(0, dm.widthPixels - dp(46))
-        clp.topMargin = (lp0.y + dp(12)).coerceIn(0, dm.heightPixels - dp(46))
-        root.addView(center, clp)
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, type(),
@@ -225,13 +239,12 @@ class Overlay(private val svc: SpeakService) {
         }
         menu = null
         playView = null
-        favView = null
         ball?.visibility = View.VISIBLE
     }
 
     fun refresh() {
         ball?.text = if (svc.playing) "⏸" else "听"
-        playView?.text = if (svc.playing) "⏸" else "▶"
+        playView?.setImageResource(if (svc.playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
     fun hide() {

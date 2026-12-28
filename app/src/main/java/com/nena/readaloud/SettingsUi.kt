@@ -246,21 +246,29 @@ object SettingsUi {
         lg.setPadding(0, act.dp(14), 0, act.dp(6))
         box.addView(lg)
         val chips = LinearLayout(act)
-        chips.orientation = LinearLayout.HORIZONTAL
+        chips.orientation = LinearLayout.VERTICAL
         fun renderLang() {
             chips.removeAllViews()
-            for ((i, n) in Prefs.LANGS.withIndex()) {
-                val c = pill(act, n, Prefs.lang == i) {
-                    if (Prefs.lang != i) {
-                        Prefs.lang = i
-                        svc?.applyLanguage()
-                        svc?.applyParams()
-                        renderLang()
+            for (start in Prefs.LANGS.indices step 3) {
+                val line = LinearLayout(act)
+                line.orientation = LinearLayout.HORIZONTAL
+                for (i in start until minOf(start + 3, Prefs.LANGS.size)) {
+                    val c = pill(act, Prefs.LANGS[i], Prefs.lang == i) {
+                        if (Prefs.lang != i) {
+                            Prefs.lang = i
+                            svc?.applyLanguage()
+                            svc?.applyParams()
+                            renderLang()
+                        }
                     }
+                    c.maxLines = 1
+                    c.ellipsize = null
+                    val lp = LinearLayout.LayoutParams(0, -2, 1f)
+                    lp.rightMargin = act.dp(8)
+                    lp.bottomMargin = act.dp(8)
+                    line.addView(c, lp)
                 }
-                val lp = LinearLayout.LayoutParams(-2, -2)
-                lp.rightMargin = act.dp(8)
-                chips.addView(c, lp)
+                chips.addView(line, LinearLayout.LayoutParams(-1, -2))
             }
         }
         renderLang()
