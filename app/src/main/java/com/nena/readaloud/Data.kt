@@ -25,7 +25,7 @@ data class Book(
 
 data class Bookmark(
     val id: String, val bookId: String, val chapter: Int, val para: Int,
-    val note: String, val time: Long, var color: Int = 0
+    val note: String, val time: Long, var color: Int = 0, var memo: String = ""
 )
 
 object BM {
@@ -99,7 +99,7 @@ object Store {
                 bookmarks.add(
                     Bookmark(
                         j.getString("id"), j.getString("bookId"), j.optInt("chapter"), j.optInt("para"),
-                        j.optString("note"), j.optLong("time"), j.optInt("color")
+                        j.optString("note"), j.optLong("time"), j.optInt("color"), j.optString("memo")
                     )
                 )
             }
@@ -135,7 +135,7 @@ object Store {
             for (m in bookmarks) {
                 ma.put(
                     JSONObject().put("id", m.id).put("bookId", m.bookId).put("chapter", m.chapter)
-                        .put("para", m.para).put("note", m.note).put("time", m.time).put("color", m.color)
+                        .put("para", m.para).put("note", m.note).put("time", m.time).put("color", m.color).put("memo", m.memo)
                 )
             }
             o.put("folders", fa).put("books", ba).put("bookmarks", ma)
@@ -197,6 +197,18 @@ object Prefs {
     fun sid(k: String): Int = sp.getInt("sid_$k", 0)
     fun setSid(k: String, v: Int) { sp.edit().putInt("sid_$k", v).apply() }
 
+    var night: Boolean
+        get() = sp.getBoolean("night", false)
+        set(v) { sp.edit().putBoolean("night", v).apply() }
+    var bright: Float
+        get() = sp.getFloat("bright", -1f)
+        set(v) { sp.edit().putFloat("bright", v).apply() }
+    var lineSp: Float
+        get() = sp.getFloat("lineSp", 1.5f)
+        set(v) { sp.edit().putFloat("lineSp", v).apply() }
+    var indent: Boolean
+        get() = sp.getBoolean("indent", true)
+        set(v) { sp.edit().putBoolean("indent", v).apply() }
     var view: Int
         get() = sp.getInt("view", 0)
         set(v) { sp.edit().putInt("view", v).apply() }
@@ -224,6 +236,22 @@ object Prefs {
 
 class Theme(val bg: Int, val fg: Int, val hl: Int)
 
+object Pal {
+    val bg: Int get() = if (Prefs.night) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
+    val text: Int get() = if (Prefs.night) 0xFFDDDDDD.toInt() else 0xFF222222.toInt()
+    val sub: Int get() = if (Prefs.night) 0xFF8A8A8A.toInt() else 0xFF888888.toInt()
+    val card: Int get() = if (Prefs.night) 0xFF2A2A2A.toInt() else 0xFFF2F2F2.toInt()
+    val tile: Int get() = if (Prefs.night) 0xFF3A3A3A.toInt() else 0xFFE4E4E4.toInt()
+    val hl: Int get() = if (Prefs.night) 0xFF4A3A1A.toInt() else 0xFFFFE0B2.toInt()
+
+    fun round(color: Int, r: Float): android.graphics.drawable.GradientDrawable {
+        val g = android.graphics.drawable.GradientDrawable()
+        g.setColor(color)
+        g.cornerRadius = r
+        return g
+    }
+}
+
 object Themes {
     val names = listOf("白天", "护眼", "夜间")
     private val list = listOf(
@@ -232,7 +260,7 @@ object Themes {
         Theme(0xFF121212.toInt(), 0xFFCCCCCC.toInt(), 0xFF3A3A1E.toInt())
     )
 
-    fun cur(): Theme = list[Prefs.theme.coerceIn(0, 2)]
+    fun cur(): Theme = list[if (Prefs.night) 2 else Prefs.theme.coerceIn(0, 1)]
 }
 
 object Importer {

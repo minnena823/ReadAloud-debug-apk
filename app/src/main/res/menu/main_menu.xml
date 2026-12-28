@@ -21,6 +21,10 @@
         android:title="按作者 / CP / 标签筛选"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_night"
+        android:title="夜间模式 开/关"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_voice"
         android:title="语音库(离线音源)"
         app:showAsAction="never" />

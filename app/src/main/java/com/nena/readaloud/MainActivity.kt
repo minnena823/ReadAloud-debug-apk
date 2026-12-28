@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
         val tile: TextView? = v.findViewById(R.id.tile)
         val fmt: TextView? = v.findViewById(R.id.fmt)
         val mosaic: View? = v.findViewById(R.id.mosaic)
+        val card: View? = v.findViewById(R.id.card)
         val m: List<TextView?> = listOf(R.id.m0, R.id.m1, R.id.m2, R.id.m3).map { v.findViewById<TextView?>(it) }
     }
 
@@ -60,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private var filterKind = 0
     private var filterVal = ""
     private var lastGrid: Boolean? = null
+    private lateinit var tabs: TabLayout
     private var measuring = false
     private val collator: Collator = Collator.getInstance(Locale.CHINA)
     private val sortNames = arrayOf("手动(可拖动排序)", "导入时间", "修改时间", "拼音顺序(书名)", "作者名称", "CP名称")
@@ -106,8 +108,16 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: VH, position: Int) {
             val r = rows[position]
             val grid = getItemViewType(position) == 1
-            h.itemView.setBackgroundColor(Color.WHITE)
-            h.icon?.setTextColor(0xFF000000.toInt())
+            h.itemView.setBackgroundColor(Pal.bg)
+            h.title.setTextColor(Pal.text)
+            h.sub.setTextColor(Pal.sub)
+            h.tile?.setTextColor(Pal.sub)
+            h.card?.background = Pal.round(Pal.card, dp(8).toFloat())
+            for (t in h.m) {
+                t?.setTextColor(Pal.sub)
+                t?.background = Pal.round(Pal.tile, dp(3).toFloat())
+            }
+            h.icon?.setTextColor(Pal.text)
             h.star.visibility = View.GONE
             h.more.visibility = View.VISIBLE
             h.more.setOnClickListener(null)
@@ -252,16 +262,16 @@ class MainActivity : AppCompatActivity() {
             val isTarget = row is Row.F || row === Row.Up
             val newHl = if (isTarget) found else null
             if (hlView !== newHl) {
-                hlView?.setBackgroundColor(Color.WHITE)
+                hlView?.setBackgroundColor(Pal.bg)
                 hlView = newHl
-                hlView?.setBackgroundColor(0xFFFFE0B2.toInt())
+                hlView?.setBackgroundColor(Pal.hl)
             }
             dropRow = if (isTarget) row else null
         }
 
         override fun clearView(rv: RecyclerView, vh: RecyclerView.ViewHolder) {
             super.clearView(rv, vh)
-            hlView?.setBackgroundColor(Color.WHITE)
+            hlView?.setBackgroundColor(Pal.bg)
             hlView = null
             val d = dropRow
             dropRow = null
@@ -287,7 +297,7 @@ class MainActivity : AppCompatActivity() {
         empty = findViewById(R.id.empty)
         list.adapter = adapter
         touch.attachToRecyclerView(list)
-        val tabs = findViewById<TabLayout>(R.id.tabs)
+        tabs = findViewById(R.id.tabs)
         tabs.addTab(tabs.newTab().setText("书架"))
         tabs.addTab(tabs.newTab().setText("收藏"))
         tabs.addTab(tabs.newTab().setText("书签"))
@@ -387,6 +397,10 @@ class MainActivity : AppCompatActivity() {
             }
             R.id.action_filter -> filterDialog()
             R.id.action_me -> statsDialog()
+            R.id.action_night -> {
+                Prefs.night = !Prefs.night
+                rebuild()
+            }
             R.id.action_voice -> startActivity(Intent(this, VoiceActivity::class.java))
             R.id.action_import -> pickFiles.launch(arrayOf("*/*"))
             R.id.action_scan -> {
@@ -476,11 +490,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        applyPal()
         adapter.notifyDataSetChanged()
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         supportActionBar?.title = if (tab == 0 && cur != null) cur!!.name else "阅读听书"
         val kinds = arrayOf("", "标签", "作者", "CP")
         supportActionBar?.subtitle = if (filterKind != 0) "筛选 " + kinds[filterKind] + ":" + filterVal + "(返回键取消)" else null
+    }
+
+    private fun applyPal() {
+        val content = findViewById<ViewGroup>(android.R.id.content)
+        content.getChildAt(0)?.setBackgroundColor(Pal.bg)
+        list.setBackgroundColor(Pal.bg)
+        empty.setTextColor(Pal.sub)
+        tabs.setBackgroundColor(Pal.bg)
+        tabs.setTabTextColors(Pal.sub, Pal.text)
     }
 
     private fun sortDialog() {

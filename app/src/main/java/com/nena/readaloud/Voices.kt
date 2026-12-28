@@ -8,6 +8,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FilterInputStream
@@ -91,7 +92,7 @@ object Voices {
         ),
         VoiceModel(
             "piperplus-tsukuyomi-chan", "piper-plus 日语(つくよみちゃん)", "piperplus", listOf("ja"),
-            "模型约 40MB + 词典约 102MB",
+            "模型约 40MB + 词典约 23MB(下载后解压约 100MB)",
             "专门的日语读音处理(OpenJTalk),汉字读音和语调远好于 Kokoro 的日语。需要联网到 HuggingFace 下载;声音来自つくよみちゃん语料,公开分享时请按官方要求署名「Piper Plus:つくよみちゃん」。"
         ),
         VoiceModel(
@@ -165,6 +166,7 @@ object Voices {
             conn.connectTimeout = 20000
             conn.readTimeout = 30000
             conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", "curl/8.5.0")
             val code = conn.responseCode
             if (code in 300..399 && hops++ < 6) {
                 val loc = conn.getHeaderField("Location") ?: throw IllegalStateException("重定向失败")
@@ -217,24 +219,41 @@ object Voices {
             part.deleteRecursively()
             part.mkdirs()
             val partPath = part.canonicalPath
-            val conn = open(hf + "ayousanz/piper-plus-base/resolve/main/open_jtalk_dic.tar")
-            val total = conn.contentLengthLong
-            val counting = Counting(conn.inputStream) { progress(it, total) }
-            TarArchiveInputStream(BufferedInputStream(counting, 1 shl 16)).use { tar ->
-                while (true) {
-                    val e = tar.nextTarEntry ?: break
-                    val name = e.name.replace('\\', '/').removePrefix("./")
-                    if (name.isEmpty()) continue
-                    val out = File(part, name)
-                    if (!out.canonicalPath.startsWith(partPath)) continue
-                    if (e.isDirectory) {
-                        out.mkdirs()
-                    } else if (e.isFile) {
-                        out.parentFile?.mkdirs()
-                        out.outputStream().use { o -> tar.copyTo(o, 1 shl 16) }
+            val urls = listOf(
+                "https://github.com/r9y9/open_jtalk/releases/download/v1.11.1/open_jtalk_dic_utf_8-1.11.tar.gz",
+                "https://sourceforge.net/projects/open-jtalk/files/Dictionary/open_jtalk_dic-1.11/open_jtalk_dic_utf_8-1.11.tar.gz/download"
+            )
+            var lastErr = ""
+            var ok = false
+            for (u in urls) {
+                try {
+                    part.deleteRecursively()
+                    part.mkdirs()
+                    val conn = open(u)
+                    val total = conn.contentLengthLong
+                    val counting = Counting(conn.inputStream) { progress(it, total) }
+                    TarArchiveInputStream(GzipCompressorInputStream(BufferedInputStream(counting, 1 shl 16))).use { tar ->
+                        while (true) {
+                            val e = tar.nextTarEntry ?: break
+                            val name = e.name.replace('\\', '/').removePrefix("./")
+                            if (name.isEmpty()) continue
+                            val out = File(part, name)
+                            if (!out.canonicalPath.startsWith(partPath)) continue
+                            if (e.isDirectory) {
+                                out.mkdirs()
+                            } else if (e.isFile) {
+                                out.parentFile?.mkdirs()
+                                out.outputStream().use { o -> tar.copyTo(o, 1 shl 16) }
+                            }
+                        }
                     }
+                    ok = true
+                    break
+                } catch (e: Exception) {
+                    lastErr = e.message ?: e.javaClass.simpleName
                 }
             }
+            if (!ok) throw IllegalStateException("词典下载失败:$lastErr")
             var src = part
             if (!File(src, "sys.dic").exists()) {
                 src = part.listFiles { x -> x.isDirectory && File(x, "sys.dic").exists() }?.firstOrNull()
