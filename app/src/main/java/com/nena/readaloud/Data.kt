@@ -294,6 +294,23 @@ object Themes {
     fun cur(): Theme = list[if (Prefs.night) 5 else Prefs.theme.coerceIn(0, 4)]
 }
 
+object Pal {
+    private val night: Boolean get() = Prefs.night
+    val bg: Int get() = if (night) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
+    val card: Int get() = if (night) 0xFF1E1E1E.toInt() else 0xFFF3F4F6.toInt()
+    val text: Int get() = if (night) 0xFFE6E6E6.toInt() else 0xFF1B1B1B.toInt()
+    val sub: Int get() = if (night) 0xFF9A9A9A.toInt() else 0xFF8A8A8A.toInt()
+    val tile: Int get() = if (night) 0xFF2A2A2A.toInt() else 0xFFE4E7EC.toInt()
+    val hl: Int get() = if (night) 0xFF2A3A55.toInt() else 0xFFDCEBFF.toInt()
+
+    fun round(color: Int, r: Float): android.graphics.drawable.GradientDrawable {
+        val g = android.graphics.drawable.GradientDrawable()
+        g.setColor(color)
+        g.cornerRadius = r
+        return g
+    }
+}
+
 object Fonts {
     val names = listOf("系统默认", "宋体风格(衬线)", "黑体风格(细)", "手写风格", "等宽")
 
