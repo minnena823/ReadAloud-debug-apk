@@ -18,18 +18,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.7
-      - name: Fetch piper-plus native library
-        run: |
-          mkdir -p /tmp/pp app/src/main/jniLibs/arm64-v8a
-          curl -L --fail -o /tmp/pp.tar.gz https://github.com/ayutaz/piper-plus/releases/download/v2.1.0/libpiper_plus-android-arm64-v8a-v2.1.0.tar.gz
-          echo "6e0ad63f6916e739189ff6ac73848f4e10fd6115f9354faa3225936c48c2b071  /tmp/pp.tar.gz" | sha256sum -c -
-          tar xzf /tmp/pp.tar.gz -C /tmp/pp
-          echo "== tarball contents =="
-          find /tmp/pp -type f -exec ls -la {} \;
-          find /tmp/pp -name '*.so' ! -name 'libonnxruntime*' -exec cp -v {} app/src/main/jniLibs/arm64-v8a/ \;
-          echo "== jniLibs =="
-          ls -la app/src/main/jniLibs/arm64-v8a
-          test -f app/src/main/jniLibs/arm64-v8a/libpiper_plus.so
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
