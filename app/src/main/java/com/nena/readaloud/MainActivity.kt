@@ -51,17 +51,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
-        val icon: TextView? = v.findViewById(R.id.icon)
         val title: TextView = v.findViewById(R.id.title)
         val sub: TextView = v.findViewById(R.id.sub)
-        val star: TextView = v.findViewById(R.id.star)
-        val more: TextView = v.findViewById(R.id.more)
-        val tile: TextView? = v.findViewById(R.id.tile)
-        val fmt: TextView? = v.findViewById(R.id.fmt)
-        val mosaic: View? = v.findViewById(R.id.mosaic)
-        val card: View? = v.findViewById(R.id.card)
-        val cover: ImageView? = v.findViewById(R.id.cover)
-        val m: List<TextView?> = listOf(R.id.m0, R.id.m1, R.id.m2, R.id.m3).map { v.findViewById<TextView?>(it) }
+        val star: ImageView = v.findViewById(R.id.star)
+        val more: ImageView = v.findViewById(R.id.more)
+        val tile: TextView = v.findViewById(R.id.tile)
+        val card: View = v.findViewById(R.id.card)
+        val cover: ImageView = v.findViewById(R.id.cover)
+        val spine: View = v.findViewById(R.id.spine)
+        val folderIcon: ImageView = v.findViewById(R.id.folderIcon)
     }
 
     private var tab = 0
@@ -73,15 +71,16 @@ class MainActivity : AppCompatActivity() {
     private var page = 0
     private var sub = 0
     private lateinit var titleTv: TextView
-    private lateinit var searchBtn: TextView
-    private lateinit var plusBtn: TextView
+    private lateinit var searchBtn: ImageView
+    private lateinit var plusBtn: ImageView
     private lateinit var searchRow: EditText
     private lateinit var chips: LinearLayout
     private lateinit var chipWeek: TextView
     private lateinit var subTabs: TabLayout
     private lateinit var playlistPage: PlaylistPage
     private lateinit var minePage: MinePage
-    private lateinit var navItems: List<TextView>
+    private lateinit var navIcons: List<ImageView>
+    private lateinit var navLabels: List<TextView>
     private var pendingCoverBook: Book? = null
     private val pickCover = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val b = pendingCoverBook
@@ -144,33 +143,48 @@ class MainActivity : AppCompatActivity() {
 
         override fun getItemCount(): Int = rows.size
 
+        private val tileColors = intArrayOf(
+            0xFF7A8B99.toInt(), 0xFF8C7B75.toInt(), 0xFF6F8F7B.toInt(), 0xFF9A8C6B.toInt(),
+            0xFF7E7A99.toInt(), 0xFF8A6F7A.toInt(), 0xFF5F8A8B.toInt(), 0xFF9B7F6A.toInt()
+        )
+
         override fun onBindViewHolder(h: VH, position: Int) {
             val r = rows[position]
             val grid = getItemViewType(position) == 1
+            val ctx = h.itemView.context
             h.itemView.setBackgroundColor(Pal.bg)
             h.title.setTextColor(Pal.text)
+            h.title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL))
             h.sub.setTextColor(Pal.sub)
-            h.tile?.setTextColor(Pal.sub)
-            h.card?.background = Pal.round(Pal.card, dp(8).toFloat())
-            for (t in h.m) {
-                t?.setTextColor(Pal.sub)
-                t?.background = Pal.round(Pal.tile, dp(3).toFloat())
-            }
-            h.icon?.setTextColor(Pal.text)
             h.star.visibility = View.GONE
             h.more.visibility = View.VISIBLE
             h.more.setOnClickListener(null)
             h.star.setOnClickListener(null)
-            h.mosaic?.visibility = View.GONE
-            h.tile?.visibility = View.VISIBLE
-            h.cover?.visibility = View.GONE
-            h.card?.clipToOutline = true
-            h.fmt?.text = ""
+            h.more.setImageResource(R.drawable.ic_more)
+            h.more.setColorFilter(if (grid) 0xFFFFFFFF.toInt() else Pal.sub)
+            h.cover.visibility = View.GONE
+            h.folderIcon.visibility = View.GONE
+            h.tile.visibility = View.VISIBLE
+            h.tile.text = ""
+            h.spine.visibility = View.VISIBLE
+            h.tile.typeface = android.graphics.Typeface.SERIF
+            h.card.clipToOutline = true
+            val radius = ctx.dp(if (grid) 6 else 4).toFloat()
+            h.card.background = Pal.round(Pal.card, radius)
+            if (grid) {
+                val colW = (ctx.resources.displayMetrics.widthPixels - ctx.dp(24)) / 3 - ctx.dp(16)
+                val lp = h.card.layoutParams
+                lp.height = (colW * 1.42f).toInt()
+                h.card.layoutParams = lp
+            }
             when (r) {
                 is Row.Up -> {
-                    h.icon?.text = "⬆"
-                    h.tile?.text = "⬆\n返回"
-                    h.title.text = "返回书架"
+                    h.tile.visibility = View.GONE
+                    h.spine.visibility = View.GONE
+                    h.folderIcon.setImageResource(R.drawable.ic_back)
+                    h.folderIcon.setColorFilter(Pal.sub)
+                    h.folderIcon.visibility = View.VISIBLE
+                    h.title.text = "返回上一级"
                     h.sub.text = "把书拖到这里可移出文件夹"
                     h.more.visibility = View.GONE
                     h.itemView.setOnClickListener {
@@ -179,20 +193,13 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 is Row.F -> {
-                    h.icon?.text = "📁"
+                    h.tile.visibility = View.GONE
+                    h.spine.visibility = View.GONE
+                    h.folderIcon.setImageResource(R.drawable.ic_folder)
+                    h.folderIcon.setColorFilter(Pal.sub)
+                    h.folderIcon.visibility = View.VISIBLE
                     h.title.text = r.folder.name
-                    h.sub.text = "共${r.count}本"
-                    if (grid) {
-                        val bs = Store.books.filter { it.folderId == r.folder.id }.take(4)
-                        h.tile?.visibility = View.GONE
-                        h.mosaic?.visibility = View.VISIBLE
-                        for (i in 0 until 4) {
-                            val tv = h.m[i] ?: continue
-                            val bk = bs.getOrNull(i)
-                            tv.text = bk?.title ?: ""
-                            tv.visibility = if (bk != null) View.VISIBLE else View.INVISIBLE
-                        }
-                    }
+                    h.sub.text = r.count.toString() + " 本"
                     h.more.setOnClickListener { folderMenu(r.folder) }
                     h.itemView.setOnClickListener {
                         cur = r.folder
@@ -201,15 +208,16 @@ class MainActivity : AppCompatActivity() {
                 }
                 is Row.B -> {
                     val b = r.book
-                    h.icon?.text = if (b.type == "epub") "📘" else "📄"
-                    h.tile?.text = b.title
-                    h.fmt?.text = "-" + b.type.uppercase() + "-"
                     val bmp = Covers.load(b)
-                    if (bmp != null && grid) {
-                        h.cover?.setImageBitmap(bmp)
-                        h.cover?.visibility = View.VISIBLE
-                        h.tile?.visibility = View.GONE
-                        h.fmt?.text = ""
+                    if (bmp != null) {
+                        h.cover.setImageBitmap(bmp)
+                        h.cover.visibility = View.VISIBLE
+                        h.tile.visibility = View.GONE
+                        h.spine.visibility = View.GONE
+                    } else {
+                        val c = tileColors[(b.title.hashCode() and 0x7fffffff) % tileColors.size]
+                        h.card.background = Pal.round(c, radius)
+                        h.tile.text = if (grid) b.title else b.title.take(4)
                     }
                     h.title.text = b.title
                     val folder = Store.folders.firstOrNull { it.id == b.folderId }
@@ -217,13 +225,14 @@ class MainActivity : AppCompatActivity() {
                         listOf(progressText(b), wanZi(b.words)).filter { it.isNotEmpty() }.joinToString(" · ")
                     } else {
                         listOf(
-                            b.type.uppercase(), progressText(b), wanZi(b.words), b.author, b.cp,
+                            progressText(b), wanZi(b.words), b.author, b.cp,
                             b.tags.joinToString(" ") { "#$it" },
                             if (folder != null && (query.isNotEmpty() || tab != 0 || filterKind != 0)) folder.name else ""
                         ).filter { it.isNotEmpty() }.joinToString(" · ")
                     }
                     h.star.visibility = View.VISIBLE
-                    h.star.text = if (b.favorite) "★" else "☆"
+                    h.star.setImageResource(if (b.favorite) R.drawable.ic_star_fill else R.drawable.ic_star)
+                    h.star.setColorFilter(if (b.favorite) 0xFFF5B301.toInt() else if (grid) 0xFFFFFFFF.toInt() else Pal.sub)
                     h.star.setOnClickListener {
                         b.favorite = !b.favorite
                         Store.save()
@@ -234,10 +243,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 is Row.M -> {
                     val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
-                    h.icon?.text = "●"
-                    h.icon?.setTextColor(col)
+                    h.spine.visibility = View.GONE
+                    h.tile.visibility = View.GONE
+                    h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, radius)
                     h.title.text = r.mark.note
-                    h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
+                    h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章" +
+                        (if (r.mark.memo.isNotEmpty()) " · " + r.mark.memo else "")
                     h.more.setOnClickListener {
                         confirm("删除这个书签?") {
                             Store.bookmarks.removeAll { it.id == r.mark.id }
@@ -368,8 +379,8 @@ class MainActivity : AppCompatActivity() {
     private fun chip(t: String, click: () -> Unit): TextView {
         val v = TextView(this)
         v.text = t
-        v.textSize = 14f
-        v.setPadding(dp(12), dp(6), dp(12), dp(6))
+        v.textSize = 13f
+        v.setPadding(dp(8), dp(8), dp(8), dp(8))
         v.setOnClickListener { click() }
         return v
     }
@@ -381,15 +392,14 @@ class MainActivity : AppCompatActivity() {
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(dp(20), dp(14), dp(10), dp(4))
+        header.setPadding(dp(20), dp(16), dp(8), dp(4))
         titleTv = TextView(this)
-        titleTv.textSize = 28f
-        titleTv.setTypeface(null, Typeface.BOLD)
+        titleTv.textSize = 26f
+        titleTv.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        titleTv.letterSpacing = 0.02f
         header.addView(titleTv, LinearLayout.LayoutParams(0, -2, 1f))
-        searchBtn = TextView(this)
-        searchBtn.text = "🔍"
-        searchBtn.textSize = 20f
-        searchBtn.setPadding(dp(12), dp(8), dp(12), dp(8))
+        searchBtn = icon(R.drawable.ic_search, Pal.text, 44) 
+        searchBtn.setPadding(dp(10), dp(10), dp(10), dp(10))
         searchBtn.setOnClickListener {
             searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             if (searchRow.visibility == View.GONE) {
@@ -399,10 +409,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         header.addView(searchBtn)
-        plusBtn = TextView(this)
-        plusBtn.text = "＋"
-        plusBtn.textSize = 26f
-        plusBtn.setPadding(dp(12), dp(4), dp(12), dp(4))
+        plusBtn = icon(R.drawable.ic_add, Pal.text, 44) 
+        plusBtn.setPadding(dp(10), dp(10), dp(10), dp(10))
         plusBtn.setOnClickListener { showPlusMenu(it) }
         header.addView(plusBtn)
         root.addView(header)
@@ -426,8 +434,8 @@ class MainActivity : AppCompatActivity() {
         chips = LinearLayout(this)
         chips.orientation = LinearLayout.HORIZONTAL
         chips.gravity = Gravity.CENTER_VERTICAL
-        chips.setPadding(dp(14), dp(2), dp(10), dp(6))
-        chipWeek = chip("本周读 0 分钟 ›") { showPage(2) }
+        chips.setPadding(dp(12), dp(0), dp(12), dp(4))
+        chipWeek = chip("本周读 0 分钟") { showPage(2) }
         chips.addView(chipWeek)
         val sp = View(this)
         chips.addView(sp, LinearLayout.LayoutParams(0, 1, 1f))
@@ -436,6 +444,10 @@ class MainActivity : AppCompatActivity() {
         root.addView(chips)
 
         subTabs = TabLayout(this)
+        subTabs.tabMode = TabLayout.MODE_FIXED
+        subTabs.setSelectedTabIndicatorHeight(dp(2))
+        subTabs.setSelectedTabIndicatorColor(Pal.accent)
+        subTabs.tabRippleColor = null
         for (n in listOf("听单", "收藏", "书签", "最近阅读")) subTabs.addTab(subTabs.newTab().setText(n))
         subTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(t: TabLayout.Tab) {
@@ -450,6 +462,8 @@ class MainActivity : AppCompatActivity() {
 
         val host = FrameLayout(this)
         list = RecyclerView(this)
+        list.setPadding(dp(12), dp(4), dp(12), dp(16))
+        list.clipToPadding = false
         list.adapter = adapter
         touch.attachToRecyclerView(list)
         host.addView(list, FrameLayout.LayoutParams(-1, -1))
@@ -457,6 +471,7 @@ class MainActivity : AppCompatActivity() {
         empty.gravity = Gravity.CENTER
         empty.textSize = 15f
         empty.setPadding(dp(24), dp(24), dp(24), dp(24))
+        empty.setLineSpacing(0f, 1.3f)
         host.addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         playlistPage = PlaylistPage(this)
         host.addView(playlistPage.view, FrameLayout.LayoutParams(-1, -1))
@@ -464,20 +479,34 @@ class MainActivity : AppCompatActivity() {
         host.addView(minePage.view, FrameLayout.LayoutParams(-1, -1))
         root.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        val divider = View(this)
+        divider.tag = "divider"
+        root.addView(divider, LinearLayout.LayoutParams(-1, 1))
         val nav = LinearLayout(this)
         nav.orientation = LinearLayout.HORIZONTAL
-        val navList = ArrayList<TextView>()
-        for ((i, n) in listOf("📚\n书架", "🎧\n听单", "👤\n我的").withIndex()) {
+        val ics = ArrayList<ImageView>()
+        val labs = ArrayList<TextView>()
+        val res = listOf(R.drawable.ic_shelf, R.drawable.ic_headset, R.drawable.ic_user)
+        for ((i, n) in listOf("书架", "听单", "我的").withIndex()) {
+            val col = LinearLayout(this)
+            col.orientation = LinearLayout.VERTICAL
+            col.gravity = Gravity.CENTER
+            col.setPadding(0, dp(8), 0, dp(8))
+            val ic = icon(res[i], Pal.sub, 24)
+            col.addView(ic, LinearLayout.LayoutParams(dp(24), dp(24)))
             val t = TextView(this)
             t.text = n
+            t.textSize = 11f
             t.gravity = Gravity.CENTER
-            t.textSize = 12f
-            t.setPadding(0, dp(8), 0, dp(8))
-            t.setOnClickListener { showPage(i) }
-            nav.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
-            navList.add(t)
+            t.setPadding(0, dp(3), 0, 0)
+            col.addView(t, LinearLayout.LayoutParams(-2, -2))
+            col.setOnClickListener { showPage(i) }
+            nav.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            ics.add(ic)
+            labs.add(t)
         }
-        navItems = navList
+        navIcons = ics
+        navLabels = labs
         root.addView(nav)
         setContentView(root)
     }
@@ -701,7 +730,7 @@ class MainActivity : AppCompatActivity() {
                 week += Store.stats.dailyMs[fmt.format(cal.time)] ?: 0L
                 cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
             }
-            chipWeek.text = "本周读 " + (week / 60000) + " 分钟 ›"
+            chipWeek.text = "本周读 " + (week / 60000) + " 分钟"
             if (filterKind != 0) titleTv.text = kinds[filterKind] + ":" + filterVal
         }
     }
@@ -726,22 +755,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyPal() {
         val content = findViewById<ViewGroup>(android.R.id.content)
-        content.getChildAt(0)?.setBackgroundColor(Pal.bg)
+        val root = content.getChildAt(0)
+        root?.setBackgroundColor(Pal.bg)
+        setBars(Pal.bg, !Prefs.night)
         list.setBackgroundColor(Pal.bg)
         empty.setTextColor(Pal.sub)
         titleTv.setTextColor(Pal.text)
-        searchBtn.setTextColor(Pal.text)
-        plusBtn.setTextColor(Pal.text)
+        searchBtn.setColorFilter(Pal.text)
+        plusBtn.setColorFilter(Pal.text)
         searchRow.setTextColor(Pal.text)
         searchRow.setHintTextColor(Pal.sub)
-        val chipBg = Pal.round(Pal.card, dp(16).toFloat())
-        chipWeek.background = chipBg
-        chipWeek.setTextColor(Pal.text)
+        chipWeek.setTextColor(Pal.sub)
         for (i in 1 until chips.childCount) (chips.getChildAt(i) as? TextView)?.setTextColor(Pal.sub)
         subTabs.setBackgroundColor(Pal.bg)
         subTabs.setTabTextColors(Pal.sub, Pal.text)
-        for ((i, t) in navItems.withIndex()) t.setTextColor(if (i == page) 0xFF1E88E5.toInt() else Pal.sub)
-        findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+        subTabs.setSelectedTabIndicatorColor(Pal.accent)
+        root?.findViewWithTag<View>("divider")?.setBackgroundColor(Pal.line)
+        for (i in navIcons.indices) {
+            val c = if (i == page) Pal.accent else Pal.sub
+            navIcons[i].setColorFilter(c)
+            navLabels[i].setTextColor(c)
+        }
     }
 
     private fun sortDialog() {

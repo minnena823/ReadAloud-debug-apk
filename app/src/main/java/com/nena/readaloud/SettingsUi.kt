@@ -1,132 +1,123 @@
 package com.nena.readaloud
 
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.CheckBox
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Spinner
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 
 object SettingsUi {
-    fun show(act: AppCompatActivity, onChange: () -> Unit, pickFont: (() -> Unit)?) {
-        val svc = SpeakService.instance
+    private fun label(act: AppCompatActivity, t: String, size: Float = 13f, color: Int = Pal.sub): TextView {
+        val v = TextView(act)
+        v.text = t
+        v.textSize = size
+        v.setTextColor(color)
+        return v
+    }
+
+    private fun pill(act: AppCompatActivity, t: String, on: Boolean, click: () -> Unit): TextView {
+        val v = label(act, t, 13f, if (on) 0xFFFFFFFF.toInt() else Pal.text)
+        v.gravity = Gravity.CENTER
+        v.setPadding(act.dp(14), act.dp(7), act.dp(14), act.dp(7))
+        v.background = Pal.round(if (on) Pal.accent else Pal.card, act.dp(16).toFloat())
+        v.setOnClickListener { click() }
+        return v
+    }
+
+    private fun container(act: AppCompatActivity): Pair<BottomSheetDialog, LinearLayout> {
         val dlg = BottomSheetDialog(act)
         val box = LinearLayout(act)
         box.orientation = LinearLayout.VERTICAL
-        val night = Prefs.night
-        box.setBackgroundColor(if (night) 0xFF1E1E1E.toInt() else 0xFFFFFFFF.toInt())
-        box.setPadding(act.dp(20), act.dp(14), act.dp(20), act.dp(24))
-        val fg = if (night) 0xFFDDDDDD.toInt() else 0xFF222222.toInt()
+        val g = GradientDrawable()
+        g.setColor(Pal.bg)
+        val r = act.dp(18).toFloat()
+        g.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        box.background = g
+        box.setPadding(act.dp(20), act.dp(16), act.dp(20), act.dp(18))
+        return Pair(dlg, box)
+    }
 
-        fun lab(t: String): TextView {
-            val v = TextView(act)
-            v.text = t
-            v.setTextColor(fg)
-            v.setPadding(0, act.dp(14), 0, act.dp(2))
-            box.addView(v)
-            return v
-        }
+    private fun present(dlg: BottomSheetDialog, box: View, dim: Boolean) {
+        dlg.setContentView(box)
+        dlg.show()
+        dlg.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(Color.TRANSPARENT)
+        if (!dim) dlg.window?.setDimAmount(0f)
+        dlg.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dlg.behavior.skipCollapsed = true
+    }
 
-        fun bar(max: Int, prog: Int, change: (Int) -> Unit, done: () -> Unit) {
-            val sb = SeekBar(act)
-            sb.max = max
-            sb.progress = prog
-            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(x: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) change(p)
-                }
-
-                override fun onStartTrackingTouch(x: SeekBar?) {}
-                override fun onStopTrackingTouch(x: SeekBar?) {
-                    done()
-                }
-            })
-            box.addView(sb)
-        }
-
-        val t0 = TextView(act)
-        t0.text = "阅读设置"
-        t0.textSize = 18f
-        t0.setTextColor(fg)
-        box.addView(t0)
-
-        val fl = lab("字体大小:${Prefs.font}sp")
-        bar(36, Prefs.font - 12, { p ->
-            Prefs.font = p + 12
-            fl.text = "字体大小:${p + 12}sp"
-            onChange()
-        }, {})
-
-        val ll = lab("行距:" + String.format("%.1f", Prefs.lineSp))
-        bar(15, Math.round((Prefs.lineSp - 1.0f) / 0.1f), { p ->
-            Prefs.lineSp = 1.0f + p * 0.1f
-            ll.text = "行距:" + String.format("%.1f", Prefs.lineSp)
-            onChange()
-        }, {})
-
-        val cb = CheckBox(act)
-        cb.text = "段首缩进两格"
-        cb.setTextColor(fg)
-        cb.isChecked = Prefs.indent
-        cb.setOnCheckedChangeListener { _, on ->
-            Prefs.indent = on
-            onChange()
-        }
-        box.addView(cb)
-
-        lab("字体")
-        val fontNames = ArrayList(Fonts.names)
-        if (Prefs.fontFile.isNotEmpty()) fontNames.add("自定义:" + Prefs.fontFile)
-        val sp = Spinner(act)
-        sp.adapter = ArrayAdapter(act, android.R.layout.simple_spinner_dropdown_item, fontNames)
-        sp.setSelection(Prefs.fontIdx.coerceIn(0, fontNames.size - 1))
-        sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                if (pos != Prefs.fontIdx) {
-                    Prefs.fontIdx = pos
-                    onChange()
-                }
-            }
-
-            override fun onNothingSelected(a: AdapterView<*>?) {}
-        }
-        box.addView(sp)
-        if (pickFont != null) {
-            val fb = Button(act)
-            fb.text = "导入字体文件(.ttf / .otf)…"
-            fb.setOnClickListener {
-                dlg.dismiss()
-                pickFont()
-            }
-            box.addView(fb)
-        }
-
-        lab("页面背景")
+    private fun stepper(act: AppCompatActivity, name: String, value: () -> String, minus: () -> Unit, plus: () -> Unit): LinearLayout {
         val row = LinearLayout(act)
         row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        val n = label(act, name)
+        row.addView(n)
+        val val_ = label(act, value(), 14f, Pal.text)
+        val_.gravity = Gravity.CENTER
+        fun btn(t: String, f: () -> Unit): TextView {
+            val b = label(act, t, 16f, Pal.text)
+            b.gravity = Gravity.CENTER
+            b.background = Pal.round(Pal.card, act.dp(16).toFloat())
+            b.setOnClickListener {
+                f()
+                val_.text = value()
+            }
+            return b
+        }
+        val lp = LinearLayout.LayoutParams(act.dp(34), act.dp(32))
+        lp.leftMargin = act.dp(10)
+        row.addView(btn("−", minus), lp)
+        row.addView(val_, LinearLayout.LayoutParams(act.dp(44), -2))
+        row.addView(btn("+", plus), LinearLayout.LayoutParams(act.dp(34), act.dp(32)))
+        return row
+    }
+
+    fun show(act: AppCompatActivity, onChange: () -> Unit, pickFont: (() -> Unit)?) {
+        val (dlg, box) = container(act)
+
+        val r1 = LinearLayout(act)
+        r1.orientation = LinearLayout.HORIZONTAL
+        r1.addView(stepper(act, "字号", { Prefs.font.toString() }, {
+            Prefs.font = (Prefs.font - 1).coerceAtLeast(12)
+            onChange()
+        }, {
+            Prefs.font = (Prefs.font + 1).coerceAtMost(48)
+            onChange()
+        }), LinearLayout.LayoutParams(0, -2, 1f))
+        r1.addView(stepper(act, "行距", { String.format("%.1f", Prefs.lineSp) }, {
+            Prefs.lineSp = (Prefs.lineSp - 0.1f).coerceAtLeast(1.0f)
+            onChange()
+        }, {
+            Prefs.lineSp = (Prefs.lineSp + 0.1f).coerceAtMost(2.6f)
+            onChange()
+        }), LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(r1)
+
+        val r2 = LinearLayout(act)
+        r2.orientation = LinearLayout.HORIZONTAL
+        r2.gravity = Gravity.CENTER_VERTICAL
+        r2.setPadding(0, act.dp(16), 0, 0)
+        r2.addView(label(act, "背景"))
         val cur = if (Prefs.night) 5 else Prefs.theme.coerceIn(0, 4)
+        val circles = ArrayList<View>()
         for ((i, th) in Themes.list.withIndex()) {
-            val v = TextView(act)
-            v.text = if (i == 5) "☾" else ""
-            v.gravity = android.view.Gravity.CENTER
-            v.setTextColor(0xFFCCCCCC.toInt())
-            val g = android.graphics.drawable.GradientDrawable()
-            g.shape = android.graphics.drawable.GradientDrawable.OVAL
+            val v = View(act)
+            val g = GradientDrawable()
+            g.shape = GradientDrawable.OVAL
             g.setColor(th.bg)
-            g.setStroke(act.dp(if (i == cur) 3 else 1), if (i == cur) 0xFF1E88E5.toInt() else 0xFFBBBBBB.toInt())
+            g.setStroke(act.dp(if (i == cur) 2 else 1), if (i == cur) Pal.accent else 0xFFBDBDBD.toInt())
             v.background = g
-            val lp = LinearLayout.LayoutParams(act.dp(40), act.dp(40))
-            lp.rightMargin = act.dp(12)
-            lp.topMargin = act.dp(6)
+            val lp = LinearLayout.LayoutParams(act.dp(30), act.dp(30))
+            lp.leftMargin = act.dp(12)
             v.layoutParams = lp
             v.setOnClickListener {
                 if (i == 5) {
@@ -138,59 +129,163 @@ object SettingsUi {
                 onChange()
                 dlg.dismiss()
             }
-            row.addView(v)
+            r2.addView(v)
+            circles.add(v)
         }
-        box.addView(row)
+        box.addView(r2)
 
-        val t1 = lab("朗读设置")
-        t1.textSize = 18f
-        val rl = lab("语速:" + String.format("%.1f", Prefs.rate) + "x")
-        bar(25, Math.round((Prefs.rate - 0.5f) * 10), { p ->
-            Prefs.rate = 0.5f + p / 10f
-            rl.text = "语速:" + String.format("%.1f", Prefs.rate) + "x"
-        }, { svc?.applyParams() })
-        val pl = lab("语调(仅系统语音):" + String.format("%.2f", Prefs.pitch))
-        bar(30, Math.round((Prefs.pitch - 0.5f) / 0.05f), { p ->
-            Prefs.pitch = 0.5f + p * 0.05f
-            pl.text = "语调(仅系统语音):" + String.format("%.2f", Prefs.pitch)
-        }, { svc?.applyParams() })
-
-        lab("朗读语言")
-        val sp2 = Spinner(act)
-        sp2.adapter = ArrayAdapter(act, android.R.layout.simple_spinner_dropdown_item, Prefs.LANGS)
-        sp2.setSelection(Prefs.lang)
-        sp2.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                if (pos != Prefs.lang) {
-                    Prefs.lang = pos
-                    svc?.applyLanguage()
-                    svc?.applyParams()
+        val r3 = LinearLayout(act)
+        r3.orientation = LinearLayout.HORIZONTAL
+        r3.gravity = Gravity.CENTER_VERTICAL
+        r3.setPadding(0, act.dp(16), 0, 0)
+        r3.addView(label(act, "字体"))
+        val hs = HorizontalScrollView(act)
+        hs.isHorizontalScrollBarEnabled = false
+        val chips = LinearLayout(act)
+        chips.orientation = LinearLayout.HORIZONTAL
+        hs.addView(chips)
+        r3.addView(hs, LinearLayout.LayoutParams(0, -2, 1f).also { it.leftMargin = act.dp(12) })
+        fun renderFonts() {
+            chips.removeAllViews()
+            val names = ArrayList(Fonts.names)
+            if (Prefs.fontFile.isNotEmpty()) names.add("自定义")
+            for ((i, n) in names.withIndex()) {
+                val c = pill(act, n.substringBefore("(") , Prefs.fontIdx == i) {
+                    Prefs.fontIdx = i
+                    onChange()
+                    renderFonts()
                 }
+                val lp = LinearLayout.LayoutParams(-2, -2)
+                lp.rightMargin = act.dp(8)
+                chips.addView(c, lp)
             }
-
-            override fun onNothingSelected(a: AdapterView<*>?) {}
+            if (pickFont != null) {
+                val c = pill(act, "导入字体+", false) {
+                    dlg.dismiss()
+                    pickFont()
+                }
+                chips.addView(c)
+            }
         }
-        box.addView(sp2)
+        renderFonts()
+        box.addView(r3)
 
-        val vb = Button(act)
-        vb.text = "语音库(离线音源下载与选择)"
-        vb.setOnClickListener { act.startActivity(Intent(act, VoiceActivity::class.java)) }
-        box.addView(vb)
-        val btn = Button(act)
-        btn.text = "系统「文字转语音」设置"
-        btn.setOnClickListener {
+        val r4 = LinearLayout(act)
+        r4.orientation = LinearLayout.HORIZONTAL
+        r4.gravity = Gravity.CENTER_VERTICAL
+        r4.setPadding(0, act.dp(16), 0, 0)
+        r4.addView(label(act, "段首缩进"))
+        val sw = SwitchCompat(act)
+        sw.isChecked = Prefs.indent
+        sw.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        sw.setOnCheckedChangeListener { _, on ->
+            Prefs.indent = on
+            onChange()
+        }
+        r4.addView(sw, LinearLayout.LayoutParams(-2, -2).also { it.leftMargin = act.dp(10) })
+        r4.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
+        val b1 = label(act, "朗读设置", 14f, Pal.accent)
+        b1.setPadding(act.dp(10), act.dp(6), act.dp(10), act.dp(6))
+        b1.setOnClickListener {
+            dlg.dismiss()
+            listen(act)
+        }
+        val b2 = label(act, "语音库", 14f, Pal.accent)
+        b2.setPadding(act.dp(10), act.dp(6), 0, act.dp(6))
+        b2.setOnClickListener {
+            dlg.dismiss()
+            act.startActivity(Intent(act, VoiceActivity::class.java))
+        }
+        r4.addView(b1)
+        r4.addView(b2)
+        box.addView(r4)
+
+        present(dlg, box, false)
+    }
+
+    fun listen(act: AppCompatActivity) {
+        val svc = SpeakService.instance
+        val (dlg, box) = container(act)
+        box.addView(label(act, "朗读设置", 16f, Pal.text))
+
+        fun bar(max: Int, prog: Int, change: (Int) -> Unit, done: () -> Unit): SeekBar {
+            val sb = SeekBar(act)
+            sb.max = max
+            sb.progress = prog
+            sb.progressTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+            sb.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(x: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) change(p)
+                }
+
+                override fun onStartTrackingTouch(x: SeekBar?) {}
+                override fun onStopTrackingTouch(x: SeekBar?) {
+                    done()
+                }
+            })
+            return sb
+        }
+
+        val rl = label(act, "语速 " + String.format("%.1f", Prefs.rate) + "x", 13f, Pal.sub)
+        rl.setPadding(0, act.dp(14), 0, 0)
+        box.addView(rl)
+        box.addView(bar(25, Math.round((Prefs.rate - 0.5f) * 10), { p ->
+            Prefs.rate = 0.5f + p / 10f
+            rl.text = "语速 " + String.format("%.1f", Prefs.rate) + "x"
+        }, { svc?.applyParams() }))
+        val pl = label(act, "语调(仅系统语音) " + String.format("%.2f", Prefs.pitch), 13f, Pal.sub)
+        pl.setPadding(0, act.dp(10), 0, 0)
+        box.addView(pl)
+        box.addView(bar(30, Math.round((Prefs.pitch - 0.5f) / 0.05f), { p ->
+            Prefs.pitch = 0.5f + p * 0.05f
+            pl.text = "语调(仅系统语音) " + String.format("%.2f", Prefs.pitch)
+        }, { svc?.applyParams() }))
+
+        val lg = label(act, "朗读语言", 13f, Pal.sub)
+        lg.setPadding(0, act.dp(14), 0, act.dp(6))
+        box.addView(lg)
+        val chips = LinearLayout(act)
+        chips.orientation = LinearLayout.HORIZONTAL
+        fun renderLang() {
+            chips.removeAllViews()
+            for ((i, n) in Prefs.LANGS.withIndex()) {
+                val c = pill(act, n, Prefs.lang == i) {
+                    if (Prefs.lang != i) {
+                        Prefs.lang = i
+                        svc?.applyLanguage()
+                        svc?.applyParams()
+                        renderLang()
+                    }
+                }
+                val lp = LinearLayout.LayoutParams(-2, -2)
+                lp.rightMargin = act.dp(8)
+                chips.addView(c, lp)
+            }
+        }
+        renderLang()
+        box.addView(chips)
+
+        val row = LinearLayout(act)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.setPadding(0, act.dp(16), 0, 0)
+        val v1 = label(act, "语音库(离线音源)", 14f, Pal.accent)
+        v1.setOnClickListener {
+            dlg.dismiss()
+            act.startActivity(Intent(act, VoiceActivity::class.java))
+        }
+        val v2 = label(act, "系统语音设置", 14f, Pal.accent)
+        v2.setPadding(act.dp(20), 0, 0, 0)
+        v2.setOnClickListener {
             try {
                 act.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
             } catch (e: Exception) {
                 act.startActivity(Intent(Settings.ACTION_SETTINGS))
             }
         }
-        box.addView(btn)
-
-        val sv = ScrollView(act)
-        sv.addView(box)
-        dlg.setContentView(sv)
-        dlg.show()
-        dlg.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        row.addView(v1)
+        row.addView(v2)
+        box.addView(row)
+        present(dlg, box, true)
     }
 }

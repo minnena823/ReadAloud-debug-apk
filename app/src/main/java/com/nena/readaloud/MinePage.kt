@@ -23,7 +23,7 @@ class MinePage(
 
     init {
         box.orientation = LinearLayout.VERTICAL
-        box.setPadding(act.dp(16), act.dp(6), act.dp(16), act.dp(24))
+        box.setPadding(act.dp(16), act.dp(8), act.dp(16), act.dp(24))
         view.addView(box)
         refresh()
     }
@@ -40,10 +40,9 @@ class MinePage(
     private fun card(): LinearLayout {
         val c = LinearLayout(act)
         c.orientation = LinearLayout.VERTICAL
-        c.background = Pal.round(Pal.card, act.dp(12).toFloat())
-        c.setPadding(act.dp(16), act.dp(14), act.dp(16), act.dp(14))
+        c.setPadding(act.dp(8), act.dp(8), act.dp(8), act.dp(8))
         val lp = LinearLayout.LayoutParams(-1, -2)
-        lp.topMargin = act.dp(12)
+        lp.topMargin = act.dp(16)
         c.layoutParams = lp
         return c
     }
@@ -52,8 +51,8 @@ class MinePage(
         val r = LinearLayout(act)
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
-        r.setPadding(0, act.dp(14), 0, act.dp(14))
-        val l = tv(label, 16f, Pal.text)
+        r.setPadding(0, act.dp(16), 0, act.dp(16))
+        val l = tv(label, 15f, Pal.text)
         r.addView(l, LinearLayout.LayoutParams(0, -2, 1f))
         if (value != null) r.addView(tv(value, 14f, Pal.sub))
         if (click != null) r.setOnClickListener { click() }
@@ -65,8 +64,9 @@ class MinePage(
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
         r.setPadding(0, act.dp(8), 0, act.dp(8))
-        r.addView(tv(label, 16f, Pal.text), LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(tv(label, 15f, Pal.text), LinearLayout.LayoutParams(0, -2, 1f))
         val sw = SwitchCompat(act)
+        sw.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
         sw.isChecked = on
         sw.setOnCheckedChangeListener { b, v ->
             if (b.isPressed) change(v)
@@ -80,7 +80,7 @@ class MinePage(
         view.setBackgroundColor(Pal.bg)
         val st = Store.stats
         val c1 = card()
-        c1.addView(tv("我的收听", 17f, Pal.text, true))
+        c1.addView(tv("我的收听", 15f, Pal.sub))
         val nums = LinearLayout(act)
         nums.orientation = LinearLayout.HORIZONTAL
         nums.setPadding(0, act.dp(12), 0, 0)
@@ -88,7 +88,7 @@ class MinePage(
             val col = LinearLayout(act)
             col.orientation = LinearLayout.VERTICAL
             col.gravity = Gravity.CENTER
-            col.addView(tv(num, 24f, 0xFFE53935.toInt(), true))
+            col.addView(tv(num, 26f, Pal.text, false))
             col.addView(tv(label, 12f, Pal.sub))
             nums.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -114,20 +114,21 @@ class MinePage(
         box.addView(c1)
 
         val c2 = card()
-        c2.addView(tv("设置", 17f, Pal.text, true))
+        c2.addView(tv("设置", 15f, Pal.sub))
         c2.addView(switchRow("夜间模式", Prefs.night) {
             Prefs.night = it
             onChanged()
         })
         c2.addView(switchRow("悬浮窗(桌面小图标)", Prefs.overlay) { onToggleOverlay() })
-        c2.addView(row("阅读与朗读设置", "›") { SettingsUi.show(act, { onChanged() }, null) })
+        c2.addView(row("阅读设置", "›") { SettingsUi.show(act, { onChanged() }, null) })
+        c2.addView(row("朗读设置", "›") { SettingsUi.listen(act) })
         c2.addView(row("语音库(离线音源)", "›") { act.startActivity(Intent(act, VoiceActivity::class.java)) })
         c2.addView(row("书架视图", if (Prefs.view == 0) "网格" else "列表") {
             Prefs.view = 1 - Prefs.view
             onChanged()
         })
-        c2.addView(row("关于", "聆书") {
-            AlertDialog.Builder(act).setTitle("聆书")
+        c2.addView(row("关于", "书声") {
+            AlertDialog.Builder(act).setTitle("书声")
                 .setMessage("导入 epub / txt,按句朗读,离线语音库。\n版本 1.6")
                 .setPositiveButton("好", null).show()
         })

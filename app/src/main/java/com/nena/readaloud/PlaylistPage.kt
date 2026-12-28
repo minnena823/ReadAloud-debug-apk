@@ -9,6 +9,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -34,7 +35,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
     private val adapter = Ad()
     private lateinit var helper: ItemTouchHelper
 
-    class VH(v: View, val idx: TextView, val title: TextView, val sub: TextView, val handle: TextView, val more: TextView) :
+    class VH(v: View, val idx: TextView, val title: TextView, val sub: TextView, val handle: ImageView, val more: ImageView) :
         RecyclerView.ViewHolder(v)
 
     private fun count(): Int = cur?.items?.size ?: Store.playlists.size
@@ -46,7 +47,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
             val row = LinearLayout(act)
             row.orientation = LinearLayout.HORIZONTAL
             row.gravity = Gravity.CENTER_VERTICAL
-            row.setPadding(act.dp(12), act.dp(10), act.dp(4), act.dp(10))
+            row.setPadding(act.dp(20), act.dp(12), act.dp(4), act.dp(12))
             row.layoutParams = RecyclerView.LayoutParams(-1, -2)
             val idx = TextView(act)
             idx.gravity = Gravity.CENTER
@@ -55,7 +56,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
             val col = LinearLayout(act)
             col.orientation = LinearLayout.VERTICAL
             val title = TextView(act)
-            title.textSize = 16f
+            title.textSize = 15f
             title.maxLines = 2
             title.ellipsize = android.text.TextUtils.TruncateAt.END
             val sub = TextView(act)
@@ -65,15 +66,11 @@ class PlaylistPage(private val act: AppCompatActivity) {
             col.addView(title)
             col.addView(sub)
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-            val handle = TextView(act)
-            handle.text = "≡"
-            handle.textSize = 24f
-            handle.setPadding(act.dp(12), act.dp(6), act.dp(12), act.dp(6))
+            val handle = act.icon(R.drawable.ic_drag, Pal.sub, 40)
+            handle.setPadding(act.dp(10), act.dp(10), act.dp(10), act.dp(10))
             row.addView(handle)
-            val more = TextView(act)
-            more.text = "⋮"
-            more.textSize = 22f
-            more.setPadding(act.dp(10), act.dp(6), act.dp(10), act.dp(6))
+            val more = act.icon(R.drawable.ic_more, Pal.sub, 40)
+            more.setPadding(act.dp(10), act.dp(10), act.dp(10), act.dp(10))
             row.addView(more)
             return VH(row, idx, title, sub, handle, more)
         }
@@ -83,13 +80,13 @@ class PlaylistPage(private val act: AppCompatActivity) {
             h.title.setTextColor(Pal.text)
             h.sub.setTextColor(Pal.sub)
             h.idx.setTextColor(Pal.sub)
-            h.handle.setTextColor(Pal.sub)
-            h.more.setTextColor(Pal.sub)
+            h.handle.setColorFilter(Pal.sub)
+            h.more.setColorFilter(Pal.sub)
             h.handle.setOnTouchListener(null)
             val pl = cur
             if (pl == null) {
                 val p = Store.playlists[position]
-                h.idx.text = "♫"
+                h.idx.text = (position + 1).toString()
                 h.title.text = p.name
                 h.sub.text = p.items.size.toString() + " 本"
                 h.handle.visibility = View.GONE
@@ -102,7 +99,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
                 val id = pl.items[position]
                 val b = Store.books.firstOrNull { it.id == id }
                 val playing = SpeakService.instance?.book?.id == id && SpeakService.instance?.playing == true
-                h.idx.text = if (playing) "▶" else (position + 1).toString()
+                h.idx.text = if (playing) "♪" else (position + 1).toString()
                 h.title.text = b?.title ?: "(已删除的书)"
                 h.sub.text = listOf(
                     b?.author ?: "", b?.cp ?: "",
@@ -185,13 +182,13 @@ class PlaylistPage(private val act: AppCompatActivity) {
         return false
     }
 
-    private fun btn(t: String, click: () -> Unit): Button {
-        val b = Button(act)
+    private fun btn(t: String, click: () -> Unit): TextView {
+        val b = TextView(act)
         b.text = t
-        b.textSize = 13f
-        b.isAllCaps = false
+        b.textSize = 14f
+        b.setTextColor(Pal.accent)
+        b.setPadding(act.dp(20), act.dp(12), act.dp(8), act.dp(12))
         b.setOnClickListener { click() }
-        b.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         return b
     }
 
@@ -204,11 +201,11 @@ class PlaylistPage(private val act: AppCompatActivity) {
         if (pl == null) {
             emptyTv.text = "还没有听单\n点右上角「＋」新建"
         } else {
-            actions.addView(btn("‹ 返回") { back() })
-            actions.addView(btn("▶ 播放全部") { playFrom(0) })
-            actions.addView(btn("＋ 添加") { addBooks(pl) })
+            actions.addView(btn("返回") { back() })
+            actions.addView(btn("播放全部") { playFrom(0) })
+            actions.addView(btn("添加书目") { addBooks(pl) })
             actions.addView(btn("排序") { sortDialog(pl) })
-            emptyTv.text = "「" + pl.name + "」是空的\n点「＋ 添加」"
+            emptyTv.text = "「" + pl.name + "」是空的\n点「添加书目」"
         }
         emptyTv.visibility = if (count() == 0) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()

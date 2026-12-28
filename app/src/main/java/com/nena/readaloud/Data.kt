@@ -301,6 +301,8 @@ object Pal {
     val text: Int get() = if (night) 0xFFE6E6E6.toInt() else 0xFF1B1B1B.toInt()
     val sub: Int get() = if (night) 0xFF9A9A9A.toInt() else 0xFF8A8A8A.toInt()
     val tile: Int get() = if (night) 0xFF2A2A2A.toInt() else 0xFFE4E7EC.toInt()
+    val accent: Int get() = if (night) 0xFF5FB8A8.toInt() else 0xFF1F7A6D.toInt()
+    val line: Int get() = if (night) 0xFF2A2A2A.toInt() else 0xFFEDEDED.toInt()
     val hl: Int get() = if (night) 0xFF2A3A55.toInt() else 0xFFDCEBFF.toInt()
 
     fun round(color: Int, r: Float): android.graphics.drawable.GradientDrawable {
@@ -308,6 +310,26 @@ object Pal {
         g.setColor(color)
         g.cornerRadius = r
         return g
+    }
+}
+
+fun Context.icon(res: Int, color: Int, sizeDp: Int = 24): android.widget.ImageView {
+    val v = android.widget.ImageView(this)
+    v.setImageResource(res)
+    v.setColorFilter(color)
+    v.scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+    val s = (sizeDp * resources.displayMetrics.density + 0.5f).toInt()
+    v.layoutParams = android.view.ViewGroup.LayoutParams(s, s)
+    return v
+}
+
+fun Context.setBars(color: Int, lightIcons: Boolean) {
+    val a = this as? android.app.Activity ?: return
+    a.window.statusBarColor = color
+    a.window.navigationBarColor = color
+    androidx.core.view.WindowCompat.getInsetsController(a.window, a.window.decorView).apply {
+        isAppearanceLightStatusBars = lightIcons
+        isAppearanceLightNavigationBars = lightIcons
     }
 }
 
