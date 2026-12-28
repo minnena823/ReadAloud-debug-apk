@@ -36,6 +36,8 @@ object Tracker {
     val daily = HashMap<String, Day>()
     var activePlaylist: String? = null
     var readerBook: String? = null
+
+    @set:JvmName("setEnabledFlag")
     var enabled = true
     private lateinit var file: File
     private lateinit var appCtx: Context
