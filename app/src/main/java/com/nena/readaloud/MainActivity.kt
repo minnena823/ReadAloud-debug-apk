@@ -2,45 +2,36 @@ package com.nena.readaloud
 
 import android.content.Intent
 import android.graphics.Canvas
-import android.graphics.Color
-import android.net.Uri
-import java.io.File
-import android.view.Gravity
 import android.graphics.Typeface
-import android.provider.Settings
-import androidx.core.content.ContextCompat
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
 import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.PopupMenu
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SearchView
-import androidx.appcompat.widget.Toolbar
+import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.tabs.TabLayout
+import java.io.File
 import java.text.Collator
-import java.util.Collections
 import java.util.Locale
 import java.util.UUID
-
 
 class MainActivity : AppCompatActivity() {
     sealed class Row {
@@ -63,6 +54,8 @@ class MainActivity : AppCompatActivity() {
 
     private var tab = 0
     private var query = ""
+    private var searchField = 0
+    private var adv: AdvFilter? = null
     private var lastGrid: Boolean? = null
     private var page = 0
     private var sub = 0
@@ -71,10 +64,12 @@ class MainActivity : AppCompatActivity() {
     private val selected = LinkedHashSet<String>()
     private var openFolder: Folder? = null
     private var pendingCoverBook: Book? = null
+    private var currentInfo: BookInfo? = null
     private var measuring = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val collator: Collator = Collator.getInstance(Locale.CHINA)
     private val sortNames = arrayOf("手动顺序(置顶可调整)", "导入时间", "修改时间", "拼音顺序(书名)", "作者名称", "CP名称")
+    private val searchNames = arrayOf("书名", "作者", "CP", "标签")
     private val rows = ArrayList<Row>()
     private val panelRows = ArrayList<Row>()
 
@@ -88,7 +83,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var titleTv: TextView
     private lateinit var searchBtn: ImageView
     private lateinit var plusBtn: ImageView
+    private lateinit var searchBox: LinearLayout
     private lateinit var searchRow: EditText
+    private lateinit var modeRow: LinearLayout
+    private lateinit var advBtn: TextView
+    private val modeChips = ArrayList<TextView>()
     private lateinit var chips: LinearLayout
     private lateinit var chipWeek: TextView
     private lateinit var subTabs: TabLayout
@@ -112,6 +111,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navLabels: List<TextView>
     private lateinit var editBar: LinearLayout
     private val editCells = ArrayList<LinearLayout>()
+    private lateinit var scrim: View
     private lateinit var panel: LinearLayout
     private lateinit var panelTitle: TextView
     private lateinit var panelEdit: TextView
@@ -120,6 +120,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panelEmpty: TextView
     private val adapter = RowAdapter(rows, false)
     private val panelAdapter = RowAdapter(panelRows, true)
+    private var dropRow: Row? = null
+    private var hlView: View? = null
     private var dragMoved = false
     private var lastMiniId: String? = null
 
@@ -143,6 +145,7 @@ class MainActivity : AppCompatActivity() {
             if (ok) {
                 Store.save()
                 rebuild()
+                currentInfo?.refreshCover()
             } else {
                 Toast.makeText(this, "封面设置失败", Toast.LENGTH_SHORT).show()
             }
@@ -172,7 +175,7 @@ class MainActivity : AppCompatActivity() {
             val r = data[position]
             val grid = getItemViewType(position) == 1
             val ctx = h.itemView.context
-            h.itemView.setBackgroundColor(if (inPanel) Pal.bg else Pal.bg)
+            h.itemView.setBackgroundColor(Pal.bg)
             h.title.setTextColor(Pal.text)
             h.title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             h.sub.setTextColor(Pal.sub)
@@ -181,15 +184,13 @@ class MainActivity : AppCompatActivity() {
             h.more.setOnClickListener(null)
             h.star.setOnClickListener(null)
             h.more.setImageResource(R.drawable.ic_more_v)
-            h.more.setColorFilter(Pal.sub)
             h.check.visibility = View.GONE
             h.itemView.setOnLongClickListener(null)
             h.cover.visibility = View.GONE
             h.tile.visibility = View.VISIBLE
             h.mosaic.visibility = View.GONE
             if (grid) {
-                val cols = 3
-                val colW = (ctx.resources.displayMetrics.widthPixels - ctx.dp(24)) / cols - ctx.dp(16)
+                val colW = (ctx.resources.displayMetrics.widthPixels - ctx.dp(24)) / 3 - ctx.dp(16)
                 val lp = h.card.layoutParams
                 lp.height = (colW * 1.42f).toInt()
                 h.card.layoutParams = lp
@@ -197,6 +198,8 @@ class MainActivity : AppCompatActivity() {
             when (r) {
                 is Row.F -> {
                     BookUi.bindFolder(ctx, h.card, h.tile, h.cover, h.mosaic, r.folder, grid)
+                    BookUi.styleBar(h.star, h.more, false, grid)
+                    h.more.setColorFilter(Pal.sub)
                     h.title.text = r.folder.name
                     h.sub.text = "共" + r.count + "本"
                     h.more.setOnClickListener { folderMenu(r.folder) }
@@ -205,15 +208,19 @@ class MainActivity : AppCompatActivity() {
                 is Row.B -> {
                     val b = r.book
                     BookUi.bindBook(ctx, h.card, h.tile, h.cover, h.mosaic, b, grid)
+                    val hasCover = h.cover.visibility == View.VISIBLE
+                    BookUi.styleBar(h.star, h.more, hasCover, grid)
+                    val tint = BookUi.barTint(hasCover, grid)
+                    h.more.setColorFilter(tint)
                     h.title.text = b.title
                     val folder = Store.folders.firstOrNull { it.id == b.folderId }
                     h.sub.text = if (grid) {
-                        BookUi.progress(b) + (if (b.words >= 0) "\n" + BookUi.words(b.words) else "")
+                        BookUi.progress(b)
                     } else {
                         listOf(
-                            BookUi.progress(b), BookUi.words(b.words), b.author, b.cp,
+                            BookUi.progress(b), b.author, b.cp,
                             b.tags.joinToString(" ") { "#$it" },
-                            if (folder != null && (query.isNotEmpty() || tab != 0)) folder.name else ""
+                            if (folder != null && (searching() || tab != 0)) folder.name else ""
                         ).filter { it.isNotEmpty() }.joinToString(" · ")
                     }
                     if (editMode) {
@@ -223,7 +230,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         h.star.visibility = View.VISIBLE
                         h.star.setImageResource(if (b.favorite) R.drawable.ic_star_fill else R.drawable.ic_star)
-                        h.star.setColorFilter(if (b.favorite) 0xFFF5B301.toInt() else Pal.sub)
+                        h.star.setColorFilter(if (b.favorite) 0xFFF5B301.toInt() else tint)
                         h.star.setOnClickListener {
                             b.favorite = !b.favorite
                             Store.save()
@@ -244,6 +251,7 @@ class MainActivity : AppCompatActivity() {
                     val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
                     h.tile.visibility = View.GONE
                     h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
+                    h.more.setColorFilter(Pal.sub)
                     h.title.text = r.mark.note
                     h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章" +
                         (if (r.mark.memo.isNotEmpty()) " · " + r.mark.memo else "")
@@ -263,41 +271,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var hoverRow: Row? = null
-    private var hoverView: View? = null
-    private var mergeReady = false
-    private val dwellRun = Runnable {
-        mergeReady = true
-        hoverView?.setBackgroundColor(Pal.hl)
-        hoverView?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-    }
-
-    private fun clearHover() {
-        handler.removeCallbacks(dwellRun)
-        hoverView?.setBackgroundColor(Pal.bg)
-        hoverView = null
-        hoverRow = null
-        mergeReady = false
-    }
-
-    private fun reorderBook(src: Book, target: Book) {
-        val srcPos = rows.indexOfFirst { it is Row.B && it.book.id == src.id }
-        val tgtPos = rows.indexOfFirst { it is Row.B && it.book.id == target.id }
-        Store.books.remove(src)
-        val tIdx = Store.books.indexOf(target)
-        if (tIdx < 0) {
-            Store.books.add(0, src)
-        } else {
-            Store.books.add(if (srcPos < tgtPos) tIdx + 1 else tIdx, src)
-        }
-        Store.save()
-        rebuild()
-    }
-
     private val touch = ItemTouchHelper(object : ItemTouchHelper.Callback() {
         override fun getMovementFlags(rv: RecyclerView, vh: RecyclerView.ViewHolder): Int {
             val pos = vh.bindingAdapterPosition
-            val ok = tab == 0 && !editMode && query.isEmpty() && pos in rows.indices && rows[pos] is Row.B
+            val ok = tab == 0 && !editMode && !searching() && pos in rows.indices && rows[pos] is Row.B
             val dirs = if (gridMode()) {
                 ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT
             } else {
@@ -312,10 +289,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onSelectedChanged(vh: RecyclerView.ViewHolder?, actionState: Int) {
             super.onSelectedChanged(vh, actionState)
-            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
-                dragMoved = false
-                clearHover()
-            }
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) dragMoved = false
         }
 
         override fun onChildDraw(
@@ -323,7 +297,7 @@ class MainActivity : AppCompatActivity() {
             dX: Float, dY: Float, actionState: Int, isCurrentlyActive: Boolean
         ) {
             super.onChildDraw(c, rv, vh, dX, dY, actionState, isCurrentlyActive)
-            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG || !isCurrentlyActive) return
+            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
             if (Math.abs(dX) > dp(10) || Math.abs(dY) > dp(10)) dragMoved = true
             val cx = vh.itemView.left + dX + vh.itemView.width / 2f
             val cy = vh.itemView.top + dY + vh.itemView.height / 2f
@@ -338,28 +312,22 @@ class MainActivity : AppCompatActivity() {
             }
             val pos = if (found != null) rv.getChildAdapterPosition(found) else -1
             val row = if (pos in rows.indices) rows[pos] else null
-            if (row !== hoverRow) {
-                handler.removeCallbacks(dwellRun)
-                hoverView?.setBackgroundColor(Pal.bg)
-                mergeReady = false
-                hoverRow = if (row is Row.F || row is Row.B) row else null
-                hoverView = if (hoverRow != null) found else null
-                when (hoverRow) {
-                    is Row.F -> hoverView?.setBackgroundColor(Pal.hl)
-                    is Row.B -> {
-                        hoverView?.setBackgroundColor(Pal.card)
-                        handler.postDelayed(dwellRun, 600)
-                    }
-                    else -> {}
-                }
+            val isTarget = row is Row.F || row is Row.B
+            val newHl = if (isTarget) found else null
+            if (hlView !== newHl) {
+                hlView?.setBackgroundColor(Pal.bg)
+                hlView = newHl
+                hlView?.setBackgroundColor(Pal.hl)
             }
+            dropRow = if (isTarget) row else null
         }
 
         override fun clearView(rv: RecyclerView, vh: RecyclerView.ViewHolder) {
             super.clearView(rv, vh)
-            val d = hoverRow
-            val ready = mergeReady
-            clearHover()
+            hlView?.setBackgroundColor(Pal.bg)
+            hlView = null
+            val d = dropRow
+            dropRow = null
             val r = rows.getOrNull(vh.bindingAdapterPosition)
             if (r is Row.B) {
                 val b = r.book
@@ -370,14 +338,7 @@ class MainActivity : AppCompatActivity() {
                         rebuild()
                         Toast.makeText(this@MainActivity, "已放入「" + d.folder.name + "」", Toast.LENGTH_SHORT).show()
                     }
-                    d is Row.B && d.book.id != b.id && ready -> rv.post { mergeDialog(b, d.book) }
-                    d is Row.B && d.book.id != b.id -> rv.post {
-                        if (Prefs.sort == 0) {
-                            reorderBook(b, d.book)
-                        } else {
-                            Toast.makeText(this@MainActivity, "切换到「手动顺序」排序后,才能拖动调整位置", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    d is Row.B && d.book.id != b.id -> rv.post { mergeDialog(b, d.book) }
                     !dragMoved -> rv.post { enterEdit(b.id) }
                 }
             }
@@ -393,7 +354,7 @@ class MainActivity : AppCompatActivity() {
                     editMode -> exitEdit()
                     openFolder != null -> closePanel()
                     page == 1 && sub == 0 && playlistPage.back() -> {}
-                    searchRow.visibility == View.VISIBLE -> searchBtn.performClick()
+                    searchBox.visibility == View.VISIBLE -> toggleSearch()
                     page != 0 -> showPage(0)
                     else -> {
                         isEnabled = false
@@ -463,7 +424,6 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-
     private fun handleIntent(i: Intent?) {
         if (i == null || i.action != Intent.ACTION_VIEW) return
         val u = i.data ?: return
@@ -481,6 +441,50 @@ class MainActivity : AppCompatActivity() {
         return v
     }
 
+    private fun toggleSearch() {
+        val show = searchBox.visibility != View.VISIBLE
+        setSearchVisible(show)
+        if (show) searchRow.requestFocus()
+    }
+
+    private fun setSearchVisible(show: Boolean) {
+        searchBox.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) {
+            if (query.isNotEmpty() || adv != null) {
+                query = ""
+                adv = null
+                searchRow.setText("")
+                if (this::list.isInitialized) rebuild()
+            }
+        }
+    }
+
+    private fun searching(): Boolean = query.isNotBlank() || adv != null
+
+    private fun matchSearch(b: Book): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isNotEmpty()) {
+            val ok = when (searchField) {
+                0 -> b.title.lowercase().contains(q)
+                1 -> b.author.lowercase().contains(q)
+                2 -> b.cp.lowercase().contains(q)
+                else -> b.tags.any { it.lowercase().contains(q) }
+            }
+            if (!ok) return false
+        }
+        return adv?.matches(b) ?: true
+    }
+
+    private fun updateModeChips() {
+        for ((i, c) in modeChips.withIndex()) {
+            val on = i == searchField
+            c.setTextColor(if (on) 0xFFFFFFFF.toInt() else Pal.text)
+            c.background = Pal.round(if (on) Pal.accent else Pal.card, dp(14).toFloat())
+        }
+        advBtn.text = if (adv != null) "高级搜索 ●" else "高级搜索"
+        advBtn.setTextColor(Pal.accent)
+    }
+
     private fun buildShell() {
         val shell = LinearLayout(this)
         shell.orientation = LinearLayout.VERTICAL
@@ -489,14 +493,14 @@ class MainActivity : AppCompatActivity() {
         header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(dp(8), dp(16), dp(8), dp(4))
+        header.setPadding(dp(8), dp(14), dp(8), dp(2))
         backBtn = icon(R.drawable.ic_back, Pal.text, 44)
         backBtn.setPadding(dp(10), dp(10), dp(10), dp(10))
         backBtn.visibility = View.GONE
         backBtn.setOnClickListener { playlistPage.back() }
         header.addView(backBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
         titleTv = TextView(this)
-        titleTv.textSize = 26f
+        titleTv.textSize = 20f
         titleTv.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         titleTv.letterSpacing = 0.02f
         titleTv.maxLines = 1
@@ -505,14 +509,7 @@ class MainActivity : AppCompatActivity() {
         header.addView(titleTv, LinearLayout.LayoutParams(0, -2, 1f))
         searchBtn = icon(R.drawable.ic_search, Pal.text, 44)
         searchBtn.setPadding(dp(10), dp(10), dp(10), dp(10))
-        searchBtn.setOnClickListener {
-            searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            if (searchRow.visibility == View.GONE) {
-                searchRow.setText("")
-            } else {
-                searchRow.requestFocus()
-            }
-        }
+        searchBtn.setOnClickListener { toggleSearch() }
         header.addView(searchBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
         plusBtn = icon(R.drawable.ic_add, Pal.text, 44)
         plusBtn.setPadding(dp(10), dp(10), dp(10), dp(10))
@@ -522,25 +519,14 @@ class MainActivity : AppCompatActivity() {
         header.addView(plusBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
         shell.addView(header)
 
-        editHeader = LinearLayout(this)
-        editHeader.orientation = LinearLayout.HORIZONTAL
-        editHeader.gravity = Gravity.CENTER_VERTICAL
-        editHeader.setPadding(dp(8), dp(22), dp(8), dp(12))
-        editHeader.visibility = View.GONE
-        selAllTv = textBtn("全选", 15f) { toggleSelectAll() }
-        editHeader.addView(selAllTv)
-        countTv = TextView(this)
-        countTv.textSize = 16f
-        countTv.gravity = Gravity.CENTER
-        editHeader.addView(countTv, LinearLayout.LayoutParams(0, -2, 1f))
-        editHeader.addView(textBtn("取消", 15f) { exitEdit() }.also { it.tag = "cancel" })
-        shell.addView(editHeader)
-
+        searchBox = LinearLayout(this)
+        searchBox.orientation = LinearLayout.VERTICAL
+        searchBox.visibility = View.GONE
+        searchBox.setPadding(dp(20), dp(4), dp(20), dp(4))
         searchRow = EditText(this)
-        searchRow.hint = "搜索书名 / 作者 / CP / 标签 / 书签"
+        searchRow.hint = "输入关键词"
         searchRow.setSingleLine()
-        searchRow.visibility = View.GONE
-        searchRow.setPadding(dp(20), dp(8), dp(20), dp(8))
+        searchRow.textSize = 15f
         searchRow.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 query = s?.toString() ?: ""
@@ -550,7 +536,41 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        shell.addView(searchRow)
+        searchBox.addView(searchRow, LinearLayout.LayoutParams(-1, -2))
+        modeRow = LinearLayout(this)
+        modeRow.orientation = LinearLayout.HORIZONTAL
+        modeRow.gravity = Gravity.CENTER_VERTICAL
+        modeRow.setPadding(0, dp(6), 0, dp(4))
+        for ((i, n) in searchNames.withIndex()) {
+            val c = TextView(this)
+            c.text = n
+            c.textSize = 13f
+            c.gravity = Gravity.CENTER
+            c.setPadding(dp(12), dp(5), dp(12), dp(5))
+            c.setOnClickListener {
+                searchField = i
+                updateModeChips()
+                rebuild()
+            }
+            val lp = LinearLayout.LayoutParams(-2, -2)
+            lp.rightMargin = dp(8)
+            modeRow.addView(c, lp)
+            modeChips.add(c)
+        }
+        modeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        advBtn = TextView(this)
+        advBtn.textSize = 13f
+        advBtn.setPadding(dp(8), dp(6), 0, dp(6))
+        advBtn.setOnClickListener {
+            AdvancedSearch.show(this, adv) {
+                adv = it
+                updateModeChips()
+                rebuild()
+            }
+        }
+        modeRow.addView(advBtn)
+        searchBox.addView(modeRow)
+        shell.addView(searchBox)
 
         chips = LinearLayout(this)
         chips.orientation = LinearLayout.HORIZONTAL
@@ -593,17 +613,6 @@ class MainActivity : AppCompatActivity() {
         list.addOnItemTouchListener(
             DragSelect(slop, { p -> (rows.getOrNull(p) as? Row.B)?.book?.id }, { editMode }, selected, { updateEditUi() })
         )
-        list.setOnDragListener { _, e ->
-            when (e.action) {
-                android.view.DragEvent.ACTION_DRAG_STARTED -> e.clipDescription?.label?.toString() == "book"
-                android.view.DragEvent.ACTION_DROP -> {
-                    val id = e.clipData?.getItemAt(0)?.text?.toString()
-                    if (id != null) dropToShelf(id, e.x, e.y)
-                    true
-                }
-                else -> true
-            }
-        }
         host.addView(list, FrameLayout.LayoutParams(-1, -1))
         empty = TextView(this)
         empty.gravity = Gravity.CENTER
@@ -613,6 +622,7 @@ class MainActivity : AppCompatActivity() {
         host.addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         playlistPage = PlaylistPage(this)
         playlistPage.onDetail = { updateHeader() }
+        playlistPage.onOpenBook = { openBook(it, -1, -1) }
         host.addView(playlistPage.view, FrameLayout.LayoutParams(-1, -1))
         minePage = MinePage(this, { toggleOverlayPref() }, { applyAll() })
         host.addView(minePage.view, FrameLayout.LayoutParams(-1, -1))
@@ -648,15 +658,49 @@ class MainActivity : AppCompatActivity() {
         navIcons = ics
         navLabels = labs
         shell.addView(nav)
-        buildEditBar()
-        shell.addView(editBar)
 
         rootFrame = FrameLayout(this)
         rootFrame.addView(shell, FrameLayout.LayoutParams(-1, -1))
+        scrim = View(this)
+        scrim.setBackgroundColor(0x99000000.toInt())
+        scrim.visibility = View.GONE
+        scrim.setOnClickListener { closePanel() }
+        scrim.setOnDragListener { _, e ->
+            when (e.action) {
+                android.view.DragEvent.ACTION_DRAG_STARTED -> e.clipDescription?.label?.toString() == "book"
+                android.view.DragEvent.ACTION_DROP -> {
+                    val id = e.clipData?.getItemAt(0)?.text?.toString()
+                    if (id != null) dropOut(id)
+                    true
+                }
+                else -> true
+            }
+        }
+        rootFrame.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         buildPanel()
-        val plp = FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.62f).toInt(), Gravity.BOTTOM)
-        rootFrame.addView(panel, plp)
+        rootFrame.addView(panel, FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.84f).toInt(), Gravity.BOTTOM))
+        buildEditHeader()
+        rootFrame.addView(editHeader, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        buildEditBar()
+        rootFrame.addView(editBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(rootFrame)
+        updateModeChips()
+    }
+
+    private fun buildEditHeader() {
+        editHeader = LinearLayout(this)
+        editHeader.orientation = LinearLayout.HORIZONTAL
+        editHeader.gravity = Gravity.CENTER_VERTICAL
+        editHeader.setPadding(dp(8), dp(16), dp(8), dp(12))
+        editHeader.visibility = View.GONE
+        editHeader.elevation = dp(24).toFloat()
+        selAllTv = textBtn("全选", 15f) { toggleSelectAll() }
+        editHeader.addView(selAllTv)
+        countTv = TextView(this)
+        countTv.textSize = 16f
+        countTv.gravity = Gravity.CENTER
+        editHeader.addView(countTv, LinearLayout.LayoutParams(0, -2, 1f))
+        editHeader.addView(textBtn("取消", 15f) { exitEdit() }.also { it.tag = "cancel" })
     }
 
     private fun buildMini() {
@@ -690,12 +734,14 @@ class MainActivity : AppCompatActivity() {
         col.addView(miniSub)
         miniBar.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         miniPrev = icon(R.drawable.ic_prev, Pal.text, 40)
-        miniPlay = icon(R.drawable.ic_play, Pal.text, 40)
+        miniPlay = icon(R.drawable.ic_play, Pal.text, 52)
         miniNext = icon(R.drawable.ic_next, Pal.text, 40)
-        for (v in listOf(miniPrev, miniPlay, miniNext)) {
-            v.setPadding(dp(9), dp(9), dp(9), dp(9))
-            miniBar.addView(v, LinearLayout.LayoutParams(dp(40), dp(40)))
-        }
+        miniPrev.setPadding(dp(9), dp(9), dp(9), dp(9))
+        miniNext.setPadding(dp(9), dp(9), dp(9), dp(9))
+        miniPlay.setPadding(dp(11), dp(11), dp(11), dp(11))
+        miniBar.addView(miniPrev, LinearLayout.LayoutParams(dp(40), dp(40)))
+        miniBar.addView(miniPlay, LinearLayout.LayoutParams(dp(52), dp(52)))
+        miniBar.addView(miniNext, LinearLayout.LayoutParams(dp(40), dp(40)))
         val open = View.OnClickListener {
             SpeakService.instance?.book?.let { openBook(it, -1, -1) }
         }
@@ -735,7 +781,9 @@ class MainActivity : AppCompatActivity() {
             miniTile.setTextColor(Pal.sub)
             miniTile.text = b.title.take(2)
         }
-        for (v in listOf(miniPrev, miniPlay, miniNext)) v.setColorFilter(Pal.text)
+        miniPrev.setColorFilter(Pal.text)
+        miniNext.setColorFilter(Pal.text)
+        miniPlay.setColorFilter(Pal.accent)
         miniPlay.setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
         val id = s.plCurrentId() ?: b.id
         if (id != lastMiniId) {
@@ -748,6 +796,7 @@ class MainActivity : AppCompatActivity() {
         editBar = LinearLayout(this)
         editBar.orientation = LinearLayout.VERTICAL
         editBar.visibility = View.GONE
+        editBar.elevation = dp(24).toFloat()
         val specs = listOf(
             Triple(R.drawable.ic_pin, "置顶", { actPin() }),
             Triple(R.drawable.ic_addlist, "加入书单", { actAddToList() }),
@@ -786,6 +835,7 @@ class MainActivity : AppCompatActivity() {
         panel.orientation = LinearLayout.VERTICAL
         panel.visibility = View.GONE
         panel.elevation = dp(16).toFloat()
+        panel.isClickable = true
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
@@ -847,7 +897,7 @@ class MainActivity : AppCompatActivity() {
             else -> -1
         }
         if (p == 1 && subTabs.selectedTabPosition != sub) subTabs.getTabAt(sub)?.select()
-        if (p != 0) searchRow.visibility = View.GONE
+        setSearchVisible(false)
         if (editMode && p != 0) exitEdit()
         if (p == 1 && sub == 0) playlistPage.refresh()
         if (p == 2) minePage.refresh()
@@ -862,7 +912,7 @@ class MainActivity : AppCompatActivity() {
             else -> "我的"
         }
         backBtn.visibility = if (detail) View.VISIBLE else View.GONE
-        searchBtn.visibility = if (page == 0 || (page == 1 && sub > 0)) View.VISIBLE else View.GONE
+        searchBtn.visibility = if (page == 0 || (page == 1 && (sub == 1 || sub == 3))) View.VISIBLE else View.GONE
         plusBtn.visibility = if (page == 0 || (page == 1 && sub == 0)) View.VISIBLE else View.GONE
         plusBtn.setImageResource(if (detail) R.drawable.ic_more else R.drawable.ic_add)
         subTabs.visibility = if (page == 1 && !detail) View.VISIBLE else View.GONE
@@ -877,6 +927,8 @@ class MainActivity : AppCompatActivity() {
         nav.visibility = if (editMode) View.GONE else View.VISIBLE
         divider.visibility = if (editMode) View.GONE else View.VISIBLE
         editBar.visibility = if (editMode) View.VISIBLE else View.GONE
+        panelList.setPadding(dp(12), dp(4), dp(12), if (editMode) dp(150) else dp(16))
+        list.setPadding(dp(12), dp(4), dp(12), if (editMode) dp(150) else dp(16))
         updateMini()
     }
 
@@ -945,6 +997,7 @@ class MainActivity : AppCompatActivity() {
         backBtn.setColorFilter(Pal.text)
         searchRow.setTextColor(Pal.text)
         searchRow.setHintTextColor(Pal.sub)
+        updateModeChips()
         chipWeek.setTextColor(Pal.sub)
         for (i in 1 until chips.childCount) (chips.getChildAt(i) as? TextView)?.setTextColor(Pal.sub)
         subTabs.setBackgroundColor(Pal.bg)
@@ -1008,10 +1061,6 @@ class MainActivity : AppCompatActivity() {
         return if (Prefs.sortDesc) s.reversed() else s
     }
 
-    private fun matchQuery(b: Book, q: String): Boolean =
-        b.title.lowercase().contains(q) || b.author.lowercase().contains(q) || b.cp.lowercase().contains(q) ||
-            b.tags.any { it.lowercase().contains(q) } || b.extra.values.any { it.lowercase().contains(q) }
-
     fun rebuild() {
         if (openFolder != null && Store.folders.none { it.id == openFolder!!.id }) closePanel()
         val g = gridMode()
@@ -1023,15 +1072,17 @@ class MainActivity : AppCompatActivity() {
         val q = query.trim().lowercase()
         when (tab) {
             0 -> {
-                if (q.isNotEmpty()) {
-                    for (f in Store.folders) if (f.name.lowercase().contains(q)) rows.add(Row.F(f, countIn(f)))
-                    for (b in sorted(Store.books.filter { matchQuery(it, q) })) rows.add(Row.B(b))
+                if (searching()) {
+                    if (searchField == 0 && adv == null) {
+                        for (f in Store.folders) if (f.name.lowercase().contains(q)) rows.add(Row.F(f, countIn(f)))
+                    }
+                    for (b in sorted(Store.books.filter { matchSearch(it) })) rows.add(Row.B(b))
                 } else {
                     for (f in Store.folders) rows.add(Row.F(f, countIn(f)))
                     for (b in sorted(Store.books.filter { it.folderId == null })) rows.add(Row.B(b))
                 }
             }
-            1 -> for (b in sorted(Store.books.filter { it.favorite && (q.isEmpty() || matchQuery(it, q)) })) rows.add(Row.B(b))
+            1 -> for (b in sorted(Store.books.filter { it.favorite && matchSearch(it) })) rows.add(Row.B(b))
             2 -> {
                 markRow.removeAllViews()
                 markRow.addView(colorFilterRow(markColor, Pal.text, Pal.accent) {
@@ -1039,15 +1090,11 @@ class MainActivity : AppCompatActivity() {
                     rebuild()
                 })
                 for (m in Store.bookmarks.filter { markColor < 0 || it.color == markColor }.sortedByDescending { it.time }) {
-                    val bk = Store.books.firstOrNull { it.id == m.bookId }
-                    if (q.isNotEmpty() && !(m.note.lowercase().contains(q) || m.memo.lowercase().contains(q) ||
-                            (bk?.title ?: "").lowercase().contains(q))
-                    ) continue
-                    rows.add(Row.M(m, bk))
+                    rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }
             }
             3 -> {
-                for (b in Store.books.filter { it.lastRead > 0 && (q.isEmpty() || matchQuery(it, q)) }
+                for (b in Store.books.filter { it.lastRead > 0 && matchSearch(it) }
                     .sortedByDescending { it.lastRead }.take(60)) rows.add(Row.B(b))
             }
         }
@@ -1055,10 +1102,10 @@ class MainActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged()
         empty.visibility = if (rows.isEmpty() && list.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         empty.text = when (tab) {
-            1 -> "还没有收藏\n点书下方的星标收藏"
+            1 -> "还没有收藏\n点书封面下方的星标收藏"
             2 -> "还没有书签\n阅读时长按选中文字即可添加"
             3 -> "还没有阅读记录"
-            else -> if (q.isNotEmpty()) "没有找到相关的书" else "这里还没有书\n点右上角「＋」导入文件"
+            else -> if (searching()) "没有找到相关的书" else "这里还没有书\n点右上角「＋」导入文件"
         }
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val cal = java.util.Calendar.getInstance()
@@ -1076,12 +1123,15 @@ class MainActivity : AppCompatActivity() {
     // ---------- folder panel ----------
     private fun openFolderPanel(f: Folder) {
         openFolder = f
+        scrim.visibility = View.VISIBLE
         panel.visibility = View.VISIBLE
         refreshPanel()
+        updateMini()
     }
 
     private fun closePanel() {
         openFolder = null
+        scrim.visibility = View.GONE
         panel.visibility = View.GONE
         if (editMode) exitEdit()
     }
@@ -1101,27 +1151,13 @@ class MainActivity : AppCompatActivity() {
         panelEdit.text = if (editMode) "完成" else "编辑"
     }
 
-    private fun dropToShelf(id: String, x: Float, y: Float) {
+    private fun dropOut(id: String) {
         val b = Store.books.firstOrNull { it.id == id } ?: return
-        val v = list.findChildViewUnder(x, y)
-        val pos = if (v != null) list.getChildAdapterPosition(v) else -1
-        val row = rows.getOrNull(pos)
-        when {
-            row is Row.F -> {
-                Store.moveToFolder(b, row.folder.id)
-                Toast.makeText(this, "已放入「" + row.folder.name + "」", Toast.LENGTH_SHORT).show()
-            }
-            row is Row.B && row.book.id != b.id -> {
-                mergeDialog(b, row.book)
-                return
-            }
-            else -> {
-                Store.moveToFolder(b, null)
-                Toast.makeText(this, "已移出文件夹", Toast.LENGTH_SHORT).show()
-            }
-        }
+        Store.moveToFolder(b, null)
         Store.save()
+        Toast.makeText(this, "已移出文件夹", Toast.LENGTH_SHORT).show()
         rebuild()
+        if (openFolder != null && countIn(openFolder!!) == 0) closePanel()
     }
 
     private fun mergeDialog(a: Book, b: Book) {
@@ -1286,68 +1322,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun actMore() {
         val bs = selBooks()
-        if (bs.size == 1) {
-            val b = bs[0]
-            AlertDialog.Builder(this).setTitle(b.title)
-                .setItems(arrayOf("信息", "重命名", "编辑作者 / CP / 标签", "设置封面…", "移除封面")) { _, w ->
-                    when (w) {
-                        0 -> infoDialog(b)
-                        1 -> input("重命名", b.title) { n ->
-                            if (n.isNotBlank()) {
-                                b.title = n.trim()
-                                Store.save()
-                                exitEdit()
-                            }
-                        }
-                        2 -> editInfo(b)
-                        3 -> {
-                            pendingCoverBook = b
-                            pickCover.launch(arrayOf("image/*"))
-                        }
-                        else -> removeCover(b)
-                    }
-                }.show()
-        } else {
-            batchEdit(bs)
-        }
-    }
-
-    private fun removeCover(b: Book) {
-        if (b.cover.isNotEmpty()) File(Store.coversDir, b.cover).delete()
-        b.cover = ""
-        Covers.invalidate(b.id)
-        Store.save()
-        rebuild()
+        if (bs.size == 1) showBookInfo(bs[0]) else batchEdit(bs)
     }
 
     private fun batchEdit(bs: List<Book>) {
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(20), dp(8), dp(20), dp(8))
-        val a = EditText(this)
-        a.hint = "作者(留空则不改)"
-        val c = EditText(this)
-        c.hint = "CP(留空则不改)"
-        val t = EditText(this)
-        t.hint = "追加标签(逗号或空格分隔)"
-        for (e in listOf(a, c, t)) {
-            e.setSingleLine()
-            box.addView(e)
+        Dialogs.form(
+            this, "批量编辑 ${bs.size} 本",
+            listOf("作者(留空则不改)", "CP(留空则不改)", "追加标签(逗号或空格分隔)"), emptyList()
+        ) { v ->
+            val tags = v[2].split(Regex("[,，、;；\\s]+")).filter { it.isNotBlank() }
+            for (b in bs) {
+                if (v[0].isNotBlank()) b.author = v[0].trim()
+                if (v[1].isNotBlank()) b.cp = v[1].trim()
+                for (x in tags) if (!b.tags.contains(x)) b.tags.add(x)
+                b.modified = System.currentTimeMillis()
+            }
+            Store.save()
+            exitEdit()
         }
-        AlertDialog.Builder(this).setTitle("批量编辑 ${bs.size} 本").setView(box)
-            .setPositiveButton("应用") { _, _ ->
-                val tags = t.text.toString().split(Regex("[,，、;；\\s]+")).filter { it.isNotBlank() }
-                for (b in bs) {
-                    if (a.text.isNotBlank()) b.author = a.text.toString().trim()
-                    if (c.text.isNotBlank()) b.cp = c.text.toString().trim()
-                    for (x in tags) if (!b.tags.contains(x)) b.tags.add(x)
-                    b.modified = System.currentTimeMillis()
-                }
-                Store.save()
-                exitEdit()
-            }.setNegativeButton("取消", null).show()
     }
-
 
     // ---------- dialogs ----------
     private fun sortDialog() {
@@ -1366,131 +1359,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun folderMenu(f: Folder) {
-        AlertDialog.Builder(this).setTitle(f.name)
-            .setItems(arrayOf("打开", "重命名", "仅删除文件夹(书会回到书架)", "删除文件夹和里面的书")) { _, w ->
-                when (w) {
-                    0 -> openFolderPanel(f)
-                    1 -> input("重命名文件夹", f.name) { n ->
-                        if (n.isNotBlank()) {
-                            f.name = n.trim()
-                            Store.save()
-                            rebuild()
-                        }
-                    }
-                    2 -> confirm("仅删除文件夹「${f.name}」?里面的书会回到书架,不会被删除。") {
-                        for (b in Store.books) if (b.folderId == f.id) Store.moveToFolder(b, null)
-                        Store.folders.remove(f)
-                        if (openFolder?.id == f.id) closePanel()
+        AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("打开", "重命名", "解散文件夹(书会回到书架)")) { _, w ->
+            when (w) {
+                0 -> openFolderPanel(f)
+                1 -> input("重命名文件夹", f.name) { n ->
+                    if (n.isNotBlank()) {
+                        f.name = n.trim()
                         Store.save()
                         rebuild()
                     }
-                    else -> {
-                        val inside = Store.folderBooks(f.id)
-                        if (inside.isEmpty()) {
-                            Store.folders.remove(f)
-                            if (openFolder?.id == f.id) closePanel()
-                            Store.save()
-                            rebuild()
-                        } else {
-                            AlertDialog.Builder(this).setTitle("删除文件夹和里面的书?")
-                                .setMessage("文件夹「${f.name}」里的 ${inside.size} 本书会被彻底删除,文件和书签也会一起删除,无法恢复。")
-                                .setPositiveButton("继续") { _, _ ->
-                                    AlertDialog.Builder(this).setTitle("再确认一次")
-                                        .setMessage("真的要删除这 ${inside.size} 本书吗?")
-                                        .setPositiveButton("彻底删除") { _, _ ->
-                                            for (b in inside) Store.deleteBook(b)
-                                            Store.folders.remove(f)
-                                            if (openFolder?.id == f.id) closePanel()
-                                            Store.save()
-                                            rebuild()
-                                        }.setNegativeButton("取消", null).show()
-                                }.setNegativeButton("取消", null).show()
-                        }
-                    }
                 }
-            }.show()
+                else -> confirm("解散文件夹「${f.name}」?里面的书不会被删除。") {
+                    for (b in Store.books) if (b.folderId == f.id) Store.moveToFolder(b, null)
+                    Store.folders.remove(f)
+                    if (openFolder?.id == f.id) closePanel()
+                    Store.save()
+                    rebuild()
+                }
+            }
+        }.show()
     }
 
-    private fun infoDialog(b: Book) {
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(24), dp(12), dp(24), dp(8))
-        val bmp = Covers.load(b)
-        val head = LinearLayout(this)
-        head.orientation = LinearLayout.HORIZONTAL
-        val card = FrameLayout(this)
-        card.background = Pal.round(Pal.card, dp(6).toFloat())
-        card.clipToOutline = true
-        if (bmp != null) {
-            val iv = ImageView(this)
-            iv.scaleType = ImageView.ScaleType.CENTER_CROP
-            iv.setImageBitmap(bmp)
-            card.addView(iv, FrameLayout.LayoutParams(-1, -1))
-        } else {
-            val t = TextView(this)
-            t.text = b.title
-            t.textSize = 11f
-            t.gravity = Gravity.CENTER
-            t.setTextColor(Pal.sub)
-            t.setPadding(dp(6), dp(6), dp(6), dp(6))
-            card.addView(t, FrameLayout.LayoutParams(-1, -1))
-        }
-        head.addView(card, LinearLayout.LayoutParams(dp(84), dp(118)))
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), 0, 0, 0)
-        fun line(k: String, v: String) {
-            val tv = TextView(this)
-            tv.text = k + ":" + v
-            tv.textSize = 14f
-            tv.setLineSpacing(0f, 1.2f)
-            tv.setPadding(0, dp(3), 0, dp(3))
-            col.addView(tv)
-        }
-        val wordsFull = if (b.words < 0) "统计中…" else String.format(Locale.US, "%,d 字(约 %.2f 万)", b.words, b.words / 10000.0)
-        val size = Store.fileOf(b).length()
-        val sizeText = if (size >= 1048576) String.format(Locale.US, "%.2f MB", size / 1048576.0) else (size / 1024).toString() + " KB"
-        line("书名", b.title)
-        line("作者", if (b.author.isEmpty()) "未设置" else b.author)
-        line("CP", if (b.cp.isEmpty()) "未设置" else b.cp)
-        line("字数", wordsFull)
-        head.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-        box.addView(head)
-        val more = TextView(this)
-        val df = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
-        more.text = "封面:" + (if (bmp != null) "已设置" else "无") + "\n格式:" + b.type.uppercase() + " · " + sizeText +
-            "\n章节:" + (if (b.chCount > 0) b.chCount.toString() else "未知") + "\n进度:" + BookUi.progress(b) +
-            "\n标签:" + (if (b.tags.isEmpty()) "无" else b.tags.joinToString(" ") { "#$it" }) +
-            "\n导入:" + df.format(java.util.Date(b.added))
-        for ((k, v) in b.extra) more.text = more.text.toString() + "\n" + k + ":" + v
-        more.textSize = 14f
-        more.setLineSpacing(0f, 1.3f)
-        more.setPadding(0, dp(14), 0, 0)
-        box.addView(more)
-        val sv = ScrollView(this)
-        sv.addView(box)
-        AlertDialog.Builder(this).setTitle("信息").setView(sv).setPositiveButton("好", null).show()
+    private fun showBookInfo(b: Book) {
+        val info = BookInfo(this, b, {
+            pendingCoverBook = b
+            pickCover.launch(arrayOf("image/*"))
+        }, { rebuild() })
+        currentInfo = info
+        info.show()
     }
 
     private fun bookMenu(b: Book) {
-        val items = arrayOf("信息", "重命名", "编辑作者 / CP / 标签", "移动到文件夹", "设置封面…", "移除封面", "删除")
+        val items = arrayOf("查看信息", "移动文件夹", "删除")
         AlertDialog.Builder(this).setTitle(b.title).setItems(items) { _, w ->
             when (w) {
-                0 -> infoDialog(b)
-                1 -> input("重命名", b.title) { n ->
-                    if (n.isNotBlank()) {
-                        b.title = n.trim()
-                        Store.save()
-                        rebuild()
-                    }
-                }
-                2 -> editInfo(b)
-                3 -> moveDialog(b)
-                4 -> {
-                    pendingCoverBook = b
-                    pickCover.launch(arrayOf("image/*"))
-                }
-                5 -> removeCover(b)
+                0 -> showBookInfo(b)
+                1 -> moveDialog(b)
                 else -> confirm("删除《${b.title}》?书签也会一起删除。") {
                     Store.deleteBook(b)
                     Store.save()
@@ -1509,74 +1413,6 @@ class MainActivity : AppCompatActivity() {
         }.show()
     }
 
-    private fun editInfo(b: Book) {
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(20), dp(8), dp(20), dp(8))
-        fun field(hint: String, v: String): EditText {
-            val e = EditText(this)
-            e.hint = hint
-            e.setText(v)
-            e.setSingleLine()
-            box.addView(e)
-            return e
-        }
-        val eAuthor = field("作者", b.author)
-        val eCp = field("CP", b.cp)
-        val eTags = field("标签(用逗号或空格分隔)", b.tags.joinToString(","))
-        val extraBox = LinearLayout(this)
-        extraBox.orientation = LinearLayout.VERTICAL
-        box.addView(extraBox)
-        fun addRow(k: String, v: String) {
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            val ek = EditText(this)
-            ek.hint = "字段名"
-            ek.setText(k)
-            ek.setSingleLine()
-            ek.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            val ev = EditText(this)
-            ev.hint = "内容"
-            ev.setText(v)
-            ev.setSingleLine()
-            ev.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f)
-            val del = TextView(this)
-            del.text = "✕"
-            del.textSize = 20f
-            del.setPadding(dp(12), dp(8), dp(4), dp(8))
-            del.setOnClickListener { extraBox.removeView(row) }
-            row.addView(ek)
-            row.addView(ev)
-            row.addView(del)
-            extraBox.addView(row)
-        }
-        for ((k, v) in b.extra) addRow(k, v)
-        val add = Button(this)
-        add.text = "＋ 添加自定义字段"
-        add.setOnClickListener { addRow("", "") }
-        box.addView(add)
-        val sv = ScrollView(this)
-        sv.addView(box)
-        AlertDialog.Builder(this).setTitle("编辑《${b.title}》").setView(sv)
-            .setPositiveButton("保存") { _, _ ->
-                b.author = eAuthor.text.toString().trim()
-                b.cp = eCp.text.toString().trim()
-                b.tags = eTags.text.toString().split(Regex("[,，、;；\\s]+")).filter { it.isNotBlank() }.distinct().toMutableList()
-                val ex = LinkedHashMap<String, String>()
-                for (i in 0 until extraBox.childCount) {
-                    val row = extraBox.getChildAt(i) as LinearLayout
-                    val k = (row.getChildAt(0) as EditText).text.toString().trim()
-                    val v = (row.getChildAt(1) as EditText).text.toString().trim()
-                    if (k.isNotEmpty()) ex[k] = v
-                }
-                b.extra = ex
-                b.modified = System.currentTimeMillis()
-                Store.save()
-                if (editMode) exitEdit() else rebuild()
-            }.setNegativeButton("取消", null).show()
-    }
-
-
     private fun openBook(b: Book, ch: Int, para: Int) {
         startActivity(
             Intent(this, ReaderActivity::class.java).putExtra("id", b.id).putExtra("ch", ch).putExtra("para", para)
@@ -1584,12 +1420,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun input(title: String, init: String, ok: (String) -> Unit) {
-        val et = EditText(this)
-        et.setText(init)
-        et.setSelectAllOnFocus(true)
-        AlertDialog.Builder(this).setTitle(title).setView(et)
-            .setPositiveButton("确定") { _, _ -> ok(et.text.toString()) }
-            .setNegativeButton("取消", null).show()
+        Dialogs.input(this, title, init, "", ok)
     }
 
     private fun confirm(msg: String, ok: () -> Unit) {

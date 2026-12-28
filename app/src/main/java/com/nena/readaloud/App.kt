@@ -7,5 +7,6 @@ class App : Application() {
         super.onCreate()
         Prefs.init(this)
         Store.init(this)
+        Tracker.start(this)
     }
 }

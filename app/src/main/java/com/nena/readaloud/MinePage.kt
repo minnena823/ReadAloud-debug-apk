@@ -2,7 +2,6 @@ package com.nena.readaloud
 
 import android.content.Intent
 import android.view.Gravity
-import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -103,14 +102,19 @@ class MinePage(
             week += st.dailyMs[fmt.format(cal.time)] ?: 0L
             cal.add(Calendar.DAY_OF_YEAR, -1)
         }
-        val totalWords = Store.books.sumOf { maxOf(0L, it.words) }
+        val tags = Store.books.flatMap { it.tags }.distinct().size
+        val authors = Store.books.map { it.author }.filter { it.isNotBlank() }.distinct().size
+        val cps = Store.books.map { it.cp }.filter { it.isNotBlank() }.distinct().size
         val sub = tv(
-            "本周收听 " + (week / 60000) + " 分钟  ·  书架 " + Store.books.size + " 本 / " +
-                String.format(Locale.US, "%.1f", totalWords / 10000.0) + " 万字",
+            "本周收听 " + (week / 60000) + " 分钟  ·  书架 " + Store.books.size + " 本\n" +
+                "标签 " + tags + " 个  ·  作者 " + authors + " 位  ·  CP " + cps + " 个",
             13f, Pal.sub
         )
-        sub.setPadding(0, act.dp(12), 0, 0)
+        sub.setLineSpacing(0f, 1.3f)
+        sub.setPadding(0, act.dp(12), 0, act.dp(4))
         c1.addView(sub)
+        c1.addView(row("书库统计(标签 / 作者 / CP)", "›") { LibraryStats.show(act) })
+        c1.addView(row("年度阅读报告", "›") { ReportDialog(act).show() })
         box.addView(c1)
 
         val c2 = card()
@@ -127,9 +131,9 @@ class MinePage(
             Prefs.view = 1 - Prefs.view
             onChanged()
         })
-        c2.addView(row("关于", "书叶集") {
-            AlertDialog.Builder(act).setTitle("书叶集")
-                .setMessage("导入 epub / txt,按句朗读,离线语音库。\n版本 1.6")
+        c2.addView(row("关于", "书叶集 Vleaf") {
+            AlertDialog.Builder(act).setTitle("书叶集 Vleaf")
+                .setMessage("导入 epub / txt,按句朗读,离线语音库。\n版本 1.9")
                 .setPositiveButton("好", null).show()
         })
         box.addView(c2)

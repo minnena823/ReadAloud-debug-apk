@@ -20,24 +20,27 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams
+import android.view.inputmethod.EditorInfo
 import android.widget.BaseAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.CheckBox
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,8 +53,6 @@ import com.google.android.material.tabs.TabLayout
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private lateinit var book: Book
@@ -62,12 +63,20 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private var jumpCh = -1
     private var jumpPara = -1
     private var pendingPlain = -1
+    private var pendingHit: Hit? = null
     private var menuShown = false
     private var started = false
-    private var lastPlaying = false
     private var selActive = false
     private var selEnd = 0L
     private var swallow = false
+
+    class Hit(val chapter: Int, val para: Int, val start: Int, val snippet: String, val keyAt: Int)
+
+    private var hits: List<Hit> = emptyList()
+    private var hitIdx = 0
+    private var searchQuery = ""
+    private var searchActive = false
+    private val searchSpans = ArrayList<Any>()
 
     private lateinit var scroll: SwipeScrollView
     private lateinit var txt: TextView
@@ -78,6 +87,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private lateinit var tvChInfo: TextView
     private lateinit var bPlay: ImageView
     private lateinit var tvRate: TextView
+    private lateinit var searchBar: LinearLayout
+    private lateinit var searchInfo: TextView
 
     private var spannable: Spannable? = null
     private var ps = IntArray(0)
@@ -171,7 +182,9 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         spannable = txt.text as? Spannable
         curSpan = null
         annSpans.clear()
+        searchSpans.clear()
         applyAnnotations()
+        applySearchHighlight()
         markCurrent()
     }
 
@@ -251,11 +264,23 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             menu.add(0, 3, 2, "复制")
             menu.add(0, 4, 3, "划线")
             menu.add(0, 5, 4, "朗读")
+            menu.add(0, 6, 5, "分享")
             selActive = true
+            clearSearch()
             return true
         }
 
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            var changed = false
+            for (i in menu.size() - 1 downTo 0) {
+                val id = menu.getItem(i).itemId
+                if (id !in 1..6) {
+                    menu.removeItem(id)
+                    changed = true
+                }
+            }
+            return changed
+        }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             val a = minOf(txt.selectionStart, txt.selectionEnd)
@@ -300,13 +325,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private fun doAction(id: Int, pa: Int, pb: Int) {
         when (id) {
             1 -> addMark(pa, pb, 0, "")
-            2 -> {
-                val et = EditText(this)
-                et.hint = "写下你的想法…"
-                AlertDialog.Builder(this).setTitle("想法").setView(et)
-                    .setPositiveButton("保存") { _, _ -> addMark(pa, pb, 1, et.text.toString().trim()) }
-                    .setNegativeButton("取消", null).show()
-            }
+            2 -> Dialogs.input(this, "想法", "", "写下你的想法…") { addMark(pa, pb, 1, it.trim()) }
             3 -> {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("text", plainText(pa, pb)))
@@ -314,6 +333,13 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             }
             4 -> AlertDialog.Builder(this).setTitle("划线颜色").colorItems { w -> addMark(pa, pb, w, "") }.show()
             5 -> readFrom(pa)
+            6 -> {
+                val text = plainText(pa, pb).trim()
+                if (text.isNotEmpty()) {
+                    val bmp = ShareCard.render(this, text, book.title, book.author)
+                    ShareCard.share(this, bmp, "quote-" + System.currentTimeMillis() / 1000)
+                }
+            }
         }
     }
 
@@ -325,6 +351,17 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         started = true
         s.seek(p, Sent.indexAt(pr[p], (pa - ps[p]).coerceIn(0, pr[p].length)))
         if (!s.playing) onPlay()
+    }
+
+    private fun readAt(x: Float, y: Float) {
+        val pr = paras()
+        if (pr.isEmpty() || ps.isEmpty()) return
+        val d = try {
+            txt.getOffsetForPosition(x, y)
+        } catch (e: Exception) {
+            return
+        }
+        readFrom(plainOfDisp(d))
     }
 
     private fun addMark(pa: Int, pb: Int, color: Int, memo: String) {
@@ -350,17 +387,6 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         txt.setTextIsSelectable(true)
         txt.customSelectionActionModeCallback = selCb
         txt.customInsertionActionModeCallback = null
-    }
-
-    private fun readAt(x: Float, y: Float) {
-        val pr = paras()
-        if (pr.isEmpty() || ps.isEmpty()) return
-        val d = try {
-            txt.getOffsetForPosition(x, y)
-        } catch (e: Exception) {
-            return
-        }
-        readFrom(plainOfDisp(d))
     }
 
     // ---------- gestures ----------
@@ -393,14 +419,9 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                         Store.save()
                         applyAnnotations()
                     }.show()
-                    1 -> {
-                        val et = EditText(this)
-                        et.setText(m.memo)
-                        AlertDialog.Builder(this).setTitle("想法").setView(et)
-                            .setPositiveButton("保存") { _, _ ->
-                                m.memo = et.text.toString().trim()
-                                Store.save()
-                            }.setNegativeButton("取消", null).show()
+                    1 -> Dialogs.input(this, "想法", m.memo, "写下你的想法…") {
+                        m.memo = it.trim()
+                        Store.save()
                     }
                     else -> {
                         Store.bookmarks.removeAll { it.id == m.id }
@@ -413,6 +434,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     }
 
     private fun onTap(x: Float, y: Float) {
+        if (searchActive) {
+            clearSearch()
+            return
+        }
         val hit = markAt(x, y)
         if (hit != null && !selActive) {
             markDialog(hit)
@@ -424,6 +449,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private fun showMenu(show: Boolean) {
         menuShown = show
+        if (show) clearSearch()
         topBar.visibility = if (show) View.VISIBLE else View.GONE
         menuPanel.visibility = if (show) View.VISIBLE else View.GONE
         if (show) updateSeek()
@@ -464,10 +490,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         findViewById<TextView>(R.id.tvTitle).text = book.title
         findViewById<View>(R.id.bBack).setOnClickListener { finish() }
         findViewById<View>(R.id.bSearch).setOnClickListener { showSearch() }
-        findViewById<View>(R.id.bMark).setOnClickListener { showSheet(2) }
+        findViewById<View>(R.id.bMark).setOnClickListener { showMarks() }
         findViewById<View>(R.id.tvPrevCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter - 1) } }
         findViewById<View>(R.id.tvNextCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter + 1) } }
-        findViewById<View>(R.id.bToc).setOnClickListener { showSheet(0) }
+        findViewById<View>(R.id.bToc).setOnClickListener { showToc() }
         findViewById<View>(R.id.bBright).setOnClickListener { showBrightness() }
         findViewById<View>(R.id.bNight).setOnClickListener { toggleNight() }
         findViewById<View>(R.id.bSettings).setOnClickListener { openSettings() }
@@ -476,6 +502,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         findViewById<View>(R.id.tvVoice).setOnClickListener { SettingsUi.listen(this) }
         bPlay.setOnClickListener {
             started = true
+            clearSearch()
             onPlay()
         }
         tvRate.setOnClickListener { cycleRate() }
@@ -487,19 +514,31 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {
-                if (sb != null) svc?.gotoChapter(sb.progress)
+                if (sb != null) {
+                    clearSearch()
+                    svc?.gotoChapter(sb.progress)
+                }
             }
         })
+        buildSearchBar()
         scroll.blocked = { selActive }
         scroll.onSwipe = { dir ->
             svc?.let {
                 val target = it.chapter + dir
                 val cnt = it.content?.count ?: 0
                 if (target in 0 until cnt) {
+                    clearSearch()
                     it.gotoChapter(target)
                     Toast.makeText(this, "第" + (target + 1) + "章", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var downY = 0f
+        scroll.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) downY = e.y
+            if (e.actionMasked == MotionEvent.ACTION_MOVE && searchActive && abs(e.y - downY) > slop) clearSearch()
+            false
         }
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
@@ -509,6 +548,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 swallow = true
+                clearSearch()
                 readAt(e.x, e.y)
                 return true
             }
@@ -527,7 +567,9 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         applyBright()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (menuShown) {
+                if (searchActive) {
+                    clearSearch()
+                } else if (menuShown) {
                     showMenu(false)
                 } else {
                     isEnabled = false
@@ -595,7 +637,11 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val s = svc ?: return
         s.content ?: return
         buildText()
-        if (pendingPlain >= 0) {
+        val ph = pendingHit
+        if (ph != null && ph.para in ps.indices) {
+            pendingHit = null
+            scrollToDisp(dispOf(ps[ph.para] + ph.start), dp(140))
+        } else if (pendingPlain >= 0) {
             scrollToDisp(dispOf(pendingPlain), dp(90))
             pendingPlain = -1
         } else if (s.para in ds.indices) {
@@ -614,8 +660,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     override fun onState() {
         val playing = playingNow()
-        if (playing) started = true
-        lastPlaying = playing
+        if (playing) {
+            started = true
+            if (searchActive) clearSearch()
+        }
         bPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         tvRate.text = String.format("%.1fx", Prefs.rate)
         markCurrent()
@@ -669,6 +717,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         topBar.setBackgroundColor(pb)
         tint(menuPanel, pf)
         tint(topBar, pf)
+        searchBar.background = Pal.round(pb, dp(24).toFloat())
+        tint(searchBar, pf)
         bPlay.background = Pal.round(Pal.accent, dp(29).toFloat())
         bPlay.setColorFilter(0xFFFFFFFF.toInt())
         tvRate.setTextColor(Pal.accent)
@@ -692,6 +742,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     }
 
     private fun openSettings() {
+        clearSearch()
         SettingsUi.show(this, { rebuildKeepPos() }, { pickFont.launch(arrayOf("*/*")) })
     }
 
@@ -721,7 +772,6 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private fun showBrightness() {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(20), dp(12), dp(20), dp(8))
         val cb = CheckBox(this)
         cb.text = "跟随系统亮度"
         cb.isChecked = Prefs.bright < 0f
@@ -747,19 +797,21 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         })
         box.addView(cb)
         box.addView(sb)
-        AlertDialog.Builder(this).setTitle("亮度").setView(box).setPositiveButton("完成", null).show()
+        AlertDialog.Builder(this).setTitle("亮度").setView(Dialogs.wrap(this, box)).setPositiveButton("完成", null).show()
     }
 
-    private inner class SheetAdapter(val items: List<CharSequence>, val boldIdx: Int, val fg: Int) : BaseAdapter() {
+    // ---------- toc & marks ----------
+    private class SheetAdapter(val items: List<CharSequence>, val boldIdx: Int, val fg: Int, val ctx: Context) : BaseAdapter() {
         override fun getCount(): Int = items.size
         override fun getItem(p: Int): Any = items[p]
         override fun getItemId(p: Int): Long = p.toLong()
         override fun getView(p: Int, v: View?, parent: ViewGroup?): View {
-            val tv = (v as? TextView) ?: TextView(this@ReaderActivity)
-            tv.setPadding(dp(8), dp(14), dp(8), dp(14))
+            val tv = (v as? TextView) ?: TextView(ctx)
+            tv.setPadding(ctx.dp(8), ctx.dp(14), ctx.dp(8), ctx.dp(14))
             tv.textSize = 15f
             tv.setTextColor(fg)
-            tv.maxLines = 3
+            tv.maxLines = 4
+            tv.setLineSpacing(0f, 1.15f)
             tv.ellipsize = android.text.TextUtils.TruncateAt.END
             tv.setTypeface(null, if (p == boldIdx) Typeface.BOLD else Typeface.NORMAL)
             tv.text = items[p]
@@ -767,27 +819,74 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         }
     }
 
-    private fun showSheet(startTab: Int) {
-        val s = svc ?: return
-        val c = s.content ?: return
-        val th = Themes.cur()
-        val dlg = BottomSheetDialog(this)
+    private fun sheetRoot(th: Theme): LinearLayout {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(th.bg)
-        root.setPadding(dp(16), dp(14), dp(16), 0)
+        root.setPadding(dp(20), dp(14), dp(20), 0)
+        return root
+    }
+
+    private fun sheetTitle(root: LinearLayout, th: Theme, t: String) {
         val title = TextView(this)
-        title.text = book.title
+        title.text = t
         title.textSize = 17f
         title.setTextColor(th.fg)
         title.maxLines = 1
         title.ellipsize = android.text.TextUtils.TruncateAt.END
         root.addView(title)
+    }
+
+    private fun showToc() {
+        clearSearch()
+        val s = svc ?: return
+        val c = s.content ?: return
+        val th = Themes.cur()
+        val dlg = BottomSheetDialog(this)
+        val root = sheetRoot(th)
+        sheetTitle(root, th, book.title)
+        val info = TextView(this)
+        info.setTextColor(0xFF888888.toInt())
+        info.textSize = 13f
+        info.setPadding(dp(2), dp(10), dp(2), dp(6))
+        root.addView(info)
+        val lv = ListView(this)
+        lv.isFastScrollEnabled = true
+        lv.divider = null
+        lv.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.6f).toInt())
+        root.addView(lv)
+        var desc = false
+        fun fill() {
+            info.text = "共" + c.count + "章 · " + (if (desc) "倒序(点击切换)" else "正序(点击切换)")
+            info.setOnClickListener {
+                desc = !desc
+                fill()
+            }
+            val order = if (desc) (c.count - 1 downTo 0).toList() else (0 until c.count).toList()
+            lv.adapter = SheetAdapter(order.map { c.titles[it] }, order.indexOf(s.chapter), th.fg, this)
+            lv.setOnItemClickListener { _, _, pos, _ ->
+                s.gotoChapter(order[pos])
+                dlg.dismiss()
+            }
+            lv.setSelection(maxOf(0, order.indexOf(s.chapter) - 3))
+        }
+        fill()
+        dlg.setContentView(root)
+        dlg.show()
+    }
+
+    private fun showMarks() {
+        clearSearch()
+        val s = svc ?: return
+        val th = Themes.cur()
+        val dlg = BottomSheetDialog(this)
+        val root = sheetRoot(th)
+        sheetTitle(root, th, book.title)
         val tabs = TabLayout(this)
         tabs.setBackgroundColor(th.bg)
         tabs.setTabTextColors(0xFF888888.toInt(), th.fg)
-        tabs.setSelectedTabIndicatorColor(0xFFE53935.toInt())
-        for (n in listOf("目录", "笔记", "书签")) tabs.addTab(tabs.newTab().setText(n))
+        tabs.setSelectedTabIndicatorColor(Pal.accent)
+        for (n in listOf("书签", "想法")) tabs.addTab(tabs.newTab().setText(n))
         root.addView(tabs)
         val filterHost = LinearLayout(this)
         filterHost.setPadding(0, dp(6), 0, 0)
@@ -796,90 +895,68 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val info = TextView(this)
         info.setTextColor(0xFF888888.toInt())
         info.textSize = 13f
-        info.setPadding(dp(4), dp(10), dp(4), dp(6))
+        info.setPadding(dp(2), dp(10), dp(2), dp(6))
         root.addView(info)
-        val lv = android.widget.ListView(this)
+        val lv = ListView(this)
         lv.isFastScrollEnabled = true
         lv.divider = null
         lv.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.6f).toInt())
         root.addView(lv)
-        var desc = false
 
-        fun marks(memoOnly: Boolean): List<Bookmark> =
-            Store.bookmarks.filter { it.bookId == book.id && (!memoOnly || it.memo.isNotEmpty()) && (colorF < 0 || it.color == colorF) }
+        fun marks(tab: Int): List<Bookmark> =
+            Store.bookmarks.filter { it.bookId == book.id && (tab == 0 || it.memo.isNotEmpty()) && (colorF < 0 || it.color == colorF) }
                 .sortedBy { it.chapter * 100000L + it.para }
 
-        fun label(m: Bookmark): CharSequence {
-            val t = (c.titles.getOrNull(m.chapter) ?: "") + " · " + (if (m.memo.isNotEmpty()) m.memo else m.note)
-            val sp = SpannableString("● $t")
-            sp.setSpan(
-                ForegroundColorSpan(BM.colors[m.color.coerceIn(0, BM.colors.size - 1)]), 0, 1,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+        fun label(m: Bookmark, tab: Int): CharSequence {
+            val col = BM.colors[m.color.coerceIn(0, BM.colors.size - 1)]
+            val text = if (tab == 1) "● " + m.note + "\n想法:" + m.memo else "● " + m.note
+            val sp = SpannableString(text)
+            sp.setSpan(ForegroundColorSpan(col), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (tab == 1) {
+                val at = text.indexOf("\n想法:")
+                sp.setSpan(ForegroundColorSpan(0xFF888888.toInt()), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sp.setSpan(RelativeSizeSpan(0.9f), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             return sp
         }
 
         fun fill(tab: Int) {
             filterHost.removeAllViews()
-            if (tab != 0) filterHost.addView(colorFilterRow(colorF, th.fg, 0xFF1F7A6D.toInt()) {
+            filterHost.addView(colorFilterRow(colorF, th.fg, Pal.accent) {
                 colorF = it
                 fill(tab)
             })
-            if (tab == 0) {
-                info.text = "共" + c.count + "章 · " + (if (desc) "倒序(点击切换)" else "正序(点击切换)")
-                info.setOnClickListener {
-                    desc = !desc
-                    fill(0)
-                }
-                val order = if (desc) (c.count - 1 downTo 0).toList() else (0 until c.count).toList()
-                val items = order.map { c.titles[it] }
-                lv.adapter = SheetAdapter(items, order.indexOf(s.chapter), th.fg)
-                lv.setOnItemClickListener { _, _, pos, _ ->
-                    s.gotoChapter(order[pos])
-                    dlg.dismiss()
-                }
-                lv.onItemLongClickListener = null
-                lv.setSelection(maxOf(0, order.indexOf(s.chapter) - 3))
-            } else {
-                val ms = marks(tab == 1)
-                info.text = if (ms.isEmpty()) (if (tab == 1) "还没有笔记" else "还没有书签") else "共" + ms.size + "条 · 长按可编辑"
-                info.setOnClickListener(null)
-                lv.adapter = SheetAdapter(ms.map { label(it) }, -1, th.fg)
-                lv.setOnItemClickListener { _, _, pos, _ ->
-                    jumpMark(ms[pos])
-                    dlg.dismiss()
-                }
-                lv.setOnItemLongClickListener { _, _, pos, _ ->
-                    val m = ms[pos]
-                    AlertDialog.Builder(this).setItems(arrayOf("改颜色", "写 / 改备注", "删除")) { _, w ->
-                        when (w) {
-                            0 -> AlertDialog.Builder(this).colorItems { k ->
-                                m.color = k
-                                Store.save()
-                                applyAnnotations()
-                                fill(tab)
-                            }.show()
-                            1 -> {
-                                val et = EditText(this)
-                                et.setText(m.memo)
-                                AlertDialog.Builder(this).setTitle("备注").setView(et)
-                                    .setPositiveButton("保存") { _, _ ->
-                                        m.memo = et.text.toString().trim()
-                                        Store.save()
-                                        applyAnnotations()
-                                        fill(tab)
-                                    }.setNegativeButton("取消", null).show()
-                            }
-                            else -> {
-                                Store.bookmarks.removeAll { it.id == m.id }
-                                Store.save()
-                                applyAnnotations()
-                                fill(tab)
-                            }
+            val ms = marks(tab)
+            info.text = if (ms.isEmpty()) (if (tab == 1) "还没有想法" else "还没有书签") else "共" + ms.size + "条 · 长按可编辑"
+            lv.adapter = SheetAdapter(ms.map { label(it, tab) }, -1, th.fg, this)
+            lv.setOnItemClickListener { _, _, pos, _ ->
+                jumpMark(ms[pos])
+                dlg.dismiss()
+            }
+            lv.setOnItemLongClickListener { _, _, pos, _ ->
+                val m = ms[pos]
+                AlertDialog.Builder(this).setItems(arrayOf("改颜色", "写 / 改想法", "删除")) { _, w ->
+                    when (w) {
+                        0 -> AlertDialog.Builder(this).colorItems { k ->
+                            m.color = k
+                            Store.save()
+                            applyAnnotations()
+                            fill(tab)
+                        }.show()
+                        1 -> Dialogs.input(this, "想法", m.memo, "写下你的想法…") {
+                            m.memo = it.trim()
+                            Store.save()
+                            fill(tab)
                         }
-                    }.show()
-                    true
-                }
+                        else -> {
+                            Store.bookmarks.removeAll { it.id == m.id }
+                            Store.save()
+                            applyAnnotations()
+                            fill(tab)
+                        }
+                    }
+                }.show()
+                true
             }
         }
         tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
@@ -890,57 +967,216 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             override fun onTabUnselected(t: TabLayout.Tab) {}
             override fun onTabReselected(t: TabLayout.Tab) {}
         })
-        tabs.getTabAt(startTab)?.select()
-        fill(startTab)
+        fill(0)
         dlg.setContentView(root)
         dlg.setOnDismissListener { applyAnnotations() }
         dlg.show()
     }
 
-    private fun showSearch() {
-        val c = svc?.content ?: return
-        val et = EditText(this)
-        et.hint = "输入关键词"
-        et.setSingleLine()
-        AlertDialog.Builder(this).setTitle("全文搜索").setView(et)
-            .setPositiveButton("搜索") { _, _ ->
-                val q = et.text.toString().trim()
-                if (q.isNotEmpty()) doSearch(c, q)
-            }.setNegativeButton("取消", null).show()
+    // ---------- search ----------
+    private val orange = 0xFFFFB74D.toInt()
+    private val orangeDeep = 0xFFFB8C00.toInt()
+
+    private fun buildSearchBar() {
+        searchBar = LinearLayout(this)
+        searchBar.orientation = LinearLayout.HORIZONTAL
+        searchBar.gravity = Gravity.CENTER_VERTICAL
+        searchBar.setPadding(dp(14), dp(6), dp(8), dp(6))
+        searchBar.elevation = dp(8).toFloat()
+        searchBar.visibility = View.GONE
+        fun btn(t: String, click: () -> Unit): TextView {
+            val v = TextView(this)
+            v.text = t
+            v.textSize = 14f
+            v.setPadding(dp(10), dp(10), dp(10), dp(10))
+            v.setOnClickListener { click() }
+            return v
+        }
+        searchBar.addView(btn("‹ 上一个") { stepHit(-1) })
+        searchInfo = TextView(this)
+        searchInfo.textSize = 13f
+        searchInfo.gravity = Gravity.CENTER
+        searchInfo.minWidth = dp(64)
+        searchBar.addView(searchInfo)
+        searchBar.addView(btn("下一个 ›") { stepHit(1) })
+        val close = icon(R.drawable.ic_close, 0xFF888888.toInt(), 36)
+        close.setPadding(dp(8), dp(8), dp(8), dp(8))
+        close.setOnClickListener { clearSearch() }
+        searchBar.addView(close, LinearLayout.LayoutParams(dp(36), dp(36)))
+        val lp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        lp.bottomMargin = dp(36)
+        (rootView as FrameLayout).addView(searchBar, lp)
     }
 
-    private fun doSearch(c: BookContent, q: String) {
-        Toast.makeText(this, "搜索中…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val hits = ArrayList<Triple<Int, Int, String>>()
-            try {
-                outer@ for (i in 0 until c.count) {
-                    val ps = c.paragraphs(i)
-                    for ((j, p) in ps.withIndex()) {
-                        val k = p.indexOf(q, ignoreCase = true)
-                        if (k >= 0) {
-                            hits.add(Triple(i, j, p.substring(maxOf(0, k - 12), minOf(p.length, k + q.length + 30))))
-                            if (hits.size >= 100) break@outer
+    private fun stepHit(d: Int) {
+        val n = hits.size
+        if (n == 0) return
+        gotoHit(((hitIdx + d) % n + n) % n)
+    }
+
+    private fun gotoHit(i: Int) {
+        val h = hits.getOrNull(i) ?: return
+        hitIdx = i
+        searchActive = true
+        menuShown = false
+        topBar.visibility = View.GONE
+        menuPanel.visibility = View.GONE
+        searchBar.visibility = View.VISIBLE
+        searchInfo.text = "" + (i + 1) + " / " + hits.size
+        val s = svc ?: return
+        if (h.chapter == s.chapter && h.para in ps.indices) {
+            applySearchHighlight()
+            scrollToDisp(dispOf(ps[h.para] + h.start), dp(140))
+        } else {
+            pendingHit = h
+            s.jump(h.chapter, h.para)
+        }
+    }
+
+    private fun applySearchHighlight() {
+        val sp = spannable ?: return
+        for (o in searchSpans) sp.removeSpan(o)
+        searchSpans.clear()
+        if (!searchActive || searchQuery.isEmpty() || ds.isEmpty()) return
+        val ql = searchQuery.lowercase()
+        val cur = hits.getOrNull(hitIdx)
+        val s = svc
+        for ((pi, p) in paras().withIndex()) {
+            if (pi !in ds.indices) break
+            val lp = p.lowercase()
+            var from = 0
+            while (true) {
+                val i = lp.indexOf(ql, from)
+                if (i < 0) break
+                val isCur = cur != null && s != null && cur.chapter == s.chapter && cur.para == pi && cur.start == i
+                val a = ds[pi] + i
+                val bg = BackgroundColorSpan(if (isCur) orangeDeep else orange)
+                val fg = ForegroundColorSpan(0xFF000000.toInt())
+                sp.setSpan(bg, a, a + ql.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sp.setSpan(fg, a, a + ql.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                searchSpans.add(bg)
+                searchSpans.add(fg)
+                from = i + ql.length
+            }
+        }
+    }
+
+    private fun clearSearch() {
+        if (!this::searchBar.isInitialized) return
+        if (!searchActive && searchBar.visibility != View.VISIBLE) return
+        searchActive = false
+        pendingHit = null
+        hits = emptyList()
+        searchBar.visibility = View.GONE
+        applySearchHighlight()
+    }
+
+    private fun showSearch() {
+        clearSearch()
+        val s = svc ?: return
+        val c = s.content ?: return
+        val th = Themes.cur()
+        val dlg = BottomSheetDialog(this)
+        val root = sheetRoot(th)
+        sheetTitle(root, th, "全文搜索")
+        val et = Dialogs.field(this, "输入关键词")
+        et.setTextColor(th.fg)
+        et.setHintTextColor(0xFF888888.toInt())
+        et.imeOptions = EditorInfo.IME_ACTION_SEARCH
+        val etBox = FrameLayout(this)
+        etBox.setPadding(0, dp(6), 0, 0)
+        etBox.addView(et, FrameLayout.LayoutParams(-1, -2))
+        root.addView(etBox)
+        val info = TextView(this)
+        info.setTextColor(0xFF888888.toInt())
+        info.textSize = 13f
+        info.setPadding(dp(2), dp(10), dp(2), dp(6))
+        root.addView(info)
+        val lv = ListView(this)
+        lv.divider = android.graphics.drawable.ColorDrawable(0xFFCCCCCC.toInt())
+        lv.dividerHeight = dp(1)
+        lv.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.55f).toInt())
+        root.addView(lv)
+        var results: List<Hit> = emptyList()
+        var q = ""
+
+        fun doSearch(query: String) {
+            if (query.isBlank()) return
+            q = query.trim()
+            info.text = "搜索中…"
+            Thread {
+                val found = ArrayList<Hit>()
+                val ql = q.lowercase()
+                outer@ for (ch in 0 until c.count) {
+                    val pr = try {
+                        c.paragraphs(ch)
+                    } catch (e: Exception) {
+                        emptyList()
+                    }
+                    for ((pi, p) in pr.withIndex()) {
+                        val lp = p.lowercase()
+                        var from = 0
+                        while (true) {
+                            val i = lp.indexOf(ql, from)
+                            if (i < 0) break
+                            val a = maxOf(0, i - 18)
+                            val e = minOf(p.length, i + ql.length + 32)
+                            val pre = if (a > 0) "…" else ""
+                            val post = if (e < p.length) "…" else ""
+                            found.add(Hit(ch, pi, i, pre + p.substring(a, e).replace('\n', ' ') + post, pre.length + i - a))
+                            from = i + ql.length
+                            if (found.size >= 800) break@outer
                         }
                     }
                 }
-            } catch (e: Exception) {
-            }
-            runOnUiThread {
-                if (hits.isEmpty()) {
-                    Toast.makeText(this, "没有找到", Toast.LENGTH_SHORT).show()
-                } else {
-                    val labels = Array(hits.size) { (c.titles.getOrNull(hits[it].first) ?: "") + " · " + hits[it].third }
-                    AlertDialog.Builder(this).setTitle("找到 ${hits.size} 处").setItems(labels) { _, w ->
-                        svc?.jump(hits[w].first, hits[w].second)
-                    }.setNegativeButton("关闭", null).show()
+                runOnUiThread {
+                    results = found
+                    info.text = if (found.isEmpty()) "没有找到" else "共 " + found.size + " 处" + (if (found.size >= 800) "(仅显示前 800 处)" else "")
+                    val items = found.map { h ->
+                        val title = c.titles.getOrNull(h.chapter) ?: ""
+                        val t = h.snippet + "\n" + title
+                        val sp = SpannableString(t)
+                        sp.setSpan(BackgroundColorSpan(orange), h.keyAt, h.keyAt + q.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        sp.setSpan(ForegroundColorSpan(0xFF000000.toInt()), h.keyAt, h.keyAt + q.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        val ts = h.snippet.length + 1
+                        sp.setSpan(ForegroundColorSpan(0xFF888888.toInt()), ts, t.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        sp.setSpan(RelativeSizeSpan(0.8f), ts, t.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        sp as CharSequence
+                    }
+                    lv.adapter = SheetAdapter(items, -1, th.fg, this)
                 }
+            }.start()
+        }
+        et.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_SEARCH) {
+                doSearch(et.text.toString())
+                true
+            } else {
+                false
             }
-        }.start()
+        }
+        lv.setOnItemClickListener { _, _, pos, _ ->
+            if (pos in results.indices) {
+                hits = results
+                searchQuery = q
+                dlg.dismiss()
+                gotoHit(pos)
+            }
+        }
+        dlg.setContentView(root)
+        dlg.show()
+        et.requestFocus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (this::book.isInitialized) Tracker.readStart(book.id)
     }
 
     override fun onPause() {
         super.onPause()
+        Tracker.readStop()
+        if (!this::book.isInitialized) return
         book.lastRead = System.currentTimeMillis()
         val s = svc
         if (s != null && attached && !s.playing && ps.isNotEmpty()) {

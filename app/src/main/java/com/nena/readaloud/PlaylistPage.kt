@@ -7,7 +7,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -31,6 +30,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
     var cur: Playlist? = null
     val view: LinearLayout = LinearLayout(act)
     var onDetail: ((Playlist?) -> Unit)? = null
+    var onOpenBook: ((Book) -> Unit)? = null
     private val top = LinearLayout(act)
     private val bottom = LinearLayout(act)
     private val rv = RecyclerView(act)
@@ -39,6 +39,8 @@ class PlaylistPage(private val act: AppCompatActivity) {
     private val selected = LinkedHashSet<String>()
     private var edit = false
     private var lastCur: Playlist? = null
+    private var lastClickId: String? = null
+    private var lastClickAt = 0L
     private val adapter = Ad()
     private lateinit var helper: ItemTouchHelper
     private val modeNames = arrayOf("顺序阅读", "乱序阅读", "单本循环")
@@ -77,15 +79,22 @@ class PlaylistPage(private val act: AppCompatActivity) {
             h.star.visibility = View.GONE
             h.more.visibility = View.VISIBLE
             h.more.setImageResource(R.drawable.ic_more_v)
-            h.more.setColorFilter(Pal.sub)
             h.star.setOnTouchListener(null)
             h.itemView.setOnLongClickListener(null)
             h.check.visibility = View.GONE
+            if (grid) {
+                val colW = (act.resources.displayMetrics.widthPixels - act.dp(24)) / 3 - act.dp(16)
+                val lp = h.card.layoutParams
+                lp.height = (colW * 1.42f).toInt()
+                h.card.layoutParams = lp
+            }
             val pl = cur
             if (pl == null) {
                 val p = Store.playlists[position]
                 val bs = p.items.mapNotNull { bookOf(it) }.take(4)
                 BookUi.bindMosaic(act, h.card, h.tile, h.cover, h.mosaic, bs, false)
+                BookUi.styleBar(h.star, h.more, false, false)
+                h.more.setColorFilter(Pal.sub)
                 h.title.text = p.name
                 h.sub.text = p.items.size.toString() + " 本"
                 h.more.setOnClickListener { listMenu(p) }
@@ -106,6 +115,10 @@ class PlaylistPage(private val act: AppCompatActivity) {
                 h.tile.visibility = View.VISIBLE
                 h.tile.text = "已删除"
             }
+            val hasCover = h.cover.visibility == View.VISIBLE
+            BookUi.styleBar(h.star, h.more, hasCover, grid)
+            val tint = BookUi.barTint(hasCover, grid)
+            h.more.setColorFilter(tint)
             val playingId = SpeakService.instance?.plCurrentId() ?: SpeakService.instance?.book?.id
             val isPlaying = playingId == id
             h.title.setTextColor(if (isPlaying) Pal.accent else Pal.text)
@@ -118,7 +131,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
             if (!edit) {
                 h.star.visibility = View.VISIBLE
                 h.star.setImageResource(R.drawable.ic_drag)
-                h.star.setColorFilter(Pal.sub)
+                h.star.setColorFilter(tint)
                 h.star.setOnTouchListener { _, e ->
                     if (e.action == MotionEvent.ACTION_DOWN) helper.startDrag(h)
                     false
@@ -135,7 +148,20 @@ class PlaylistPage(private val act: AppCompatActivity) {
             h.itemView.setOnClickListener {
                 val p = h.bindingAdapterPosition
                 if (p < 0) return@setOnClickListener
-                if (edit) toggle(pl.items[p]) else playFrom(p)
+                val pid = pl.items[p]
+                if (edit) {
+                    toggle(pid)
+                    return@setOnClickListener
+                }
+                val now = android.os.SystemClock.uptimeMillis()
+                if (pid == lastClickId && now - lastClickAt < 380) {
+                    lastClickId = null
+                    bookOf(pid)?.let { onOpenBook?.invoke(it) }
+                } else {
+                    lastClickId = pid
+                    lastClickAt = now
+                    playFrom(p)
+                }
             }
             h.itemView.setOnLongClickListener {
                 val p = h.bindingAdapterPosition
@@ -220,7 +246,6 @@ class PlaylistPage(private val act: AppCompatActivity) {
         if (cur != null && !edit) adapter.notifyDataSetChanged()
     }
 
-    // ---------- editing ----------
     private fun enterEdit(first: String?) {
         edit = true
         selected.clear()
@@ -355,6 +380,14 @@ class PlaylistPage(private val act: AppCompatActivity) {
             queueNext(pl.items.filter { selected.contains(it) })
             exitEdit()
         })
+        bottom.addView(cell(R.drawable.ic_trash, "删除", 0xFFE53935.toInt(), any) {
+            AlertDialog.Builder(act).setMessage("从书架彻底删除选中的 ${selected.size} 本书?文件和书签都会删除。")
+                .setPositiveButton("删除") { _, _ ->
+                    for (id in selected.toList()) bookOf(id)?.let { Store.deleteBook(it) }
+                    Store.save()
+                    exitEdit()
+                }.setNegativeButton("取消", null).show()
+        })
         bottom.addView(cell(modeIcons[Prefs.plMode], modeNames[Prefs.plMode], Pal.accent, true) { cycleMode() })
     }
 
@@ -368,7 +401,6 @@ class PlaylistPage(private val act: AppCompatActivity) {
         Toast.makeText(act, "已加入下一首播放", Toast.LENGTH_SHORT).show()
     }
 
-    // ---------- page ----------
     fun refresh() {
         val pl = cur
         view.setBackgroundColor(Pal.bg)
@@ -413,34 +445,28 @@ class PlaylistPage(private val act: AppCompatActivity) {
     }
 
     fun newList() {
-        val et = EditText(act)
-        et.hint = "书单名称"
-        AlertDialog.Builder(act).setTitle("新建书单").setView(et)
-            .setPositiveButton("创建") { _, _ ->
-                val n = et.text.toString().trim()
-                if (n.isNotEmpty()) {
-                    val p = Playlist(UUID.randomUUID().toString(), n)
-                    Store.playlists.add(p)
-                    Store.save()
-                    cur = p
-                    refresh()
-                }
-            }.setNegativeButton("取消", null).show()
+        Dialogs.input(act, "新建书单", "", "书单名称") { n0 ->
+            val n = n0.trim()
+            if (n.isNotEmpty()) {
+                val p = Playlist(UUID.randomUUID().toString(), n)
+                Store.playlists.add(p)
+                Store.save()
+                cur = p
+                refresh()
+            }
+        }
     }
 
     private fun rename(p: Playlist) {
-        val et = EditText(act)
-        et.setText(p.name)
-        AlertDialog.Builder(act).setTitle("重命名书单").setView(et)
-            .setPositiveButton("确定") { _, _ ->
-                val n = et.text.toString().trim()
-                if (n.isNotEmpty()) {
-                    p.name = n
-                    Store.save()
-                    lastCur = null
-                    refresh()
-                }
-            }.setNegativeButton("取消", null).show()
+        Dialogs.input(act, "重命名书单", p.name, "书单名称") { n0 ->
+            val n = n0.trim()
+            if (n.isNotEmpty()) {
+                p.name = n
+                Store.save()
+                lastCur = null
+                refresh()
+            }
+        }
     }
 
     private fun deleteList(p: Playlist) {
@@ -463,7 +489,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
         val id = pl.items.getOrNull(pos) ?: return
         val items = arrayOf(
             "下一首播放", "置顶", "从书单移除",
-            if (pl.showAuthor) "隐藏作者" else "显示作者", if (pl.showCp) "隐藏CP" else "显示CP"
+            if (pl.showAuthor) "隐藏作者" else "显示作者", if (pl.showCp) "隐藏CP" else "显示CP", "从书架删除"
         )
         AlertDialog.Builder(act).setItems(items) { _, w ->
             when (w) {
@@ -489,10 +515,13 @@ class PlaylistPage(private val act: AppCompatActivity) {
                     Store.save()
                     refresh()
                 }
-                else -> {
-                    pl.showCp = !pl.showCp
-                    Store.save()
-                    refresh()
+                else -> bookOf(id)?.let { b ->
+                    AlertDialog.Builder(act).setMessage("从书架彻底删除《${b.title}》?")
+                        .setPositiveButton("删除") { _, _ ->
+                            Store.deleteBook(b)
+                            Store.save()
+                            refresh()
+                        }.setNegativeButton("取消", null).show()
                 }
             }
         }.show()
@@ -502,10 +531,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
         val sel = LinkedHashSet<String>()
         val box = LinearLayout(act)
         box.orientation = LinearLayout.VERTICAL
-        box.setPadding(act.dp(16), act.dp(8), act.dp(16), 0)
-        val et = EditText(act)
-        et.hint = "搜索书名 / 作者 / CP / 标签"
-        et.setSingleLine()
+        val et = Dialogs.field(act, "搜索书名 / 作者 / CP / 标签")
         box.addView(et)
         val lv = ListView(act)
         lv.choiceMode = ListView.CHOICE_MODE_MULTIPLE
@@ -536,7 +562,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         load("")
-        AlertDialog.Builder(act).setTitle("增加文件").setView(box)
+        AlertDialog.Builder(act).setTitle("增加文件").setView(Dialogs.wrap(act, box))
             .setPositiveButton("添加") { _, _ ->
                 pl.items.addAll(sel)
                 Store.save()
@@ -570,10 +596,11 @@ class PlaylistPage(private val act: AppCompatActivity) {
             return
         }
         val start = maxOf(0, ids.indexOf(pl.items.getOrNull(pos)))
+        Tracker.activePlaylist = pl.id
         ContextCompat.startForegroundService(
             act,
             Intent(act, SpeakService::class.java).setAction(SpeakService.A_PLAYLIST)
-                .putExtra("ids", ids.toTypedArray()).putExtra("start", start)
+                .putExtra("ids", ids.toTypedArray()).putExtra("start", start).putExtra("plid", pl.id)
         )
     }
 }

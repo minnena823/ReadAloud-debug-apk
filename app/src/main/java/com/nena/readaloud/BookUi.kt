@@ -33,6 +33,19 @@ object BookUi {
         card.clipToOutline = true
     }
 
+    fun barTint(hasCover: Boolean, grid: Boolean): Int =
+        if (grid && hasCover) 0xFFFFFFFF.toInt() else Pal.sub
+
+    fun styleBar(star: ImageView, more: ImageView, hasCover: Boolean, grid: Boolean) {
+        if (grid && hasCover) {
+            star.setBackgroundResource(R.drawable.overlay_btn)
+            more.setBackgroundResource(R.drawable.overlay_btn)
+        } else {
+            star.background = null
+            more.background = null
+        }
+    }
+
     fun bindBook(
         ctx: Context, card: View, tile: TextView, cover: ImageView, mosaic: LinearLayout, b: Book, grid: Boolean
     ) {
@@ -52,12 +65,13 @@ object BookUi {
             tile.layoutParams = lp
             tile.background = panel(ctx, grid)
             tile.typeface = android.graphics.Typeface.DEFAULT
-            tile.gravity = Gravity.CENTER
-            tile.setTextColor(if (Prefs.night) 0xFF8E8E8E.toInt() else 0xFF8A8A8A.toInt())
-            tile.textSize = if (grid) 16f else 9f
-            tile.maxLines = if (grid) 5 else 3
-            tile.setLineSpacing(0f, 1.15f)
-            tile.setPadding(ctx.dp(if (grid) 10 else 3), ctx.dp(6), ctx.dp(if (grid) 10 else 3), ctx.dp(6))
+            tile.gravity = Gravity.TOP or Gravity.START
+            tile.setTextColor(if (Prefs.night) 0xFF9A9A9A.toInt() else 0xFF8A8A8A.toInt())
+            tile.textSize = if (grid) 13f else 8f
+            tile.maxLines = if (grid) 4 else 3
+            tile.ellipsize = android.text.TextUtils.TruncateAt.END
+            tile.setLineSpacing(0f, 1.2f)
+            tile.setPadding(ctx.dp(if (grid) 9 else 3), ctx.dp(if (grid) 9 else 4), ctx.dp(if (grid) 8 else 3), ctx.dp(4))
             tile.text = b.title
         }
     }
@@ -104,12 +118,12 @@ object BookUi {
                     } else {
                         val t = TextView(ctx)
                         t.text = b.title
-                        t.textSize = if (grid) 8f else 5f
+                        t.textSize = if (grid) 7f else 4f
                         t.maxLines = 4
                         t.ellipsize = android.text.TextUtils.TruncateAt.END
                         t.setTextColor(0xFF8A8A8A.toInt())
-                        t.gravity = Gravity.CENTER
-                        t.setPadding(ctx.dp(2), ctx.dp(2), ctx.dp(2), ctx.dp(2))
+                        t.gravity = Gravity.TOP or Gravity.START
+                        t.setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(2), ctx.dp(2))
                         cell.addView(t, FrameLayout.LayoutParams(-1, -1))
                     }
                 }

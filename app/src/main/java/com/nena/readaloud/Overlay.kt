@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -20,10 +21,10 @@ import kotlin.math.sin
 
 class Overlay(private val svc: SpeakService) {
     private val wm = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var ball: TextView? = null
+    private var ball: ImageView? = null
     private var ballLp: WindowManager.LayoutParams? = null
     private var menu: FrameLayout? = null
-    private var playView: android.widget.ImageView? = null
+    private var playView: ImageView? = null
     private val rates = floatArrayOf(1.0f, 1.2f, 1.5f, 1.8f, 2.0f, 0.8f)
     val shown: Boolean get() = ball != null
 
@@ -41,15 +42,24 @@ class Overlay(private val svc: SpeakService) {
         return g
     }
 
+    private fun ring(playing: Boolean): GradientDrawable {
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(Color.WHITE)
+        g.setStroke(dp(if (playing) 3 else 1), if (playing) 0xFF1F7A6D.toInt() else 0x33000000)
+        return g
+    }
+
     fun show() {
         if (ball != null) return
-        val size = dp(46)
-        val tv = TextView(svc)
-        tv.gravity = Gravity.CENTER
-        tv.setTextColor(Color.WHITE)
-        tv.textSize = 16f
-        tv.background = circle(0xDD1E88E5.toInt())
-        tv.alpha = 0.9f
+        val size = dp(50)
+        val iv = ImageView(svc)
+        iv.setImageResource(R.drawable.ic_ball)
+        iv.scaleType = ImageView.ScaleType.FIT_CENTER
+        iv.setPadding(dp(3), dp(3), dp(3), dp(3))
+        iv.background = ring(false)
+        iv.elevation = dp(4).toFloat()
+        iv.alpha = 0.95f
         val sw = svc.resources.displayMetrics.widthPixels
         val lp = WindowManager.LayoutParams(
             size, size, type(),
@@ -65,7 +75,7 @@ class Overlay(private val svc: SpeakService) {
         var ox = 0
         var oy = 0
         var moved = false
-        tv.setOnTouchListener { _, e ->
+        iv.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     sx = e.rawX
@@ -80,20 +90,20 @@ class Overlay(private val svc: SpeakService) {
                         lp.x = ox + (e.rawX - sx).toInt()
                         lp.y = oy + (e.rawY - sy).toInt()
                         try {
-                            wm.updateViewLayout(tv, lp)
+                            wm.updateViewLayout(iv, lp)
                         } catch (x: Exception) {
                         }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) openMenu() else snap(tv, lp, size)
+                    if (!moved) openMenu() else snap(iv, lp, size)
                 }
             }
             true
         }
         try {
-            wm.addView(tv, lp)
-            ball = tv
+            wm.addView(iv, lp)
+            ball = iv
             ballLp = lp
             refresh()
         } catch (e: Exception) {
@@ -102,7 +112,7 @@ class Overlay(private val svc: SpeakService) {
         }
     }
 
-    private fun snap(tv: View, lp: WindowManager.LayoutParams, size: Int) {
+    private fun snap(v: View, lp: WindowManager.LayoutParams, size: Int) {
         val dm = svc.resources.displayMetrics
         val target = if (lp.x + size / 2 < dm.widthPixels / 2) 0 else dm.widthPixels - size
         lp.y = lp.y.coerceIn(0, dm.heightPixels - size)
@@ -111,7 +121,7 @@ class Overlay(private val svc: SpeakService) {
         a.addUpdateListener {
             lp.x = it.animatedValue as Int
             try {
-                wm.updateViewLayout(tv, lp)
+                wm.updateViewLayout(v, lp)
             } catch (x: Exception) {
             }
         }
@@ -134,7 +144,7 @@ class Overlay(private val svc: SpeakService) {
             t.setTextColor(fg)
             circleView = t
         } else {
-            val iv = android.widget.ImageView(svc)
+            val iv = ImageView(svc)
             iv.setImageResource(res)
             iv.setColorFilter(fg)
             iv.setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -179,7 +189,7 @@ class Overlay(private val svc: SpeakService) {
                 svc.toggle()
             }
         }
-        playView = play.second as? android.widget.ImageView
+        playView = play.second as? ImageView
         items.add(play.first)
         val speed = entry(0, String.format("%.1fx", Prefs.rate), "语速", Color.WHITE, 0xFF222222.toInt()) { v ->
             var idx = rates.indexOfFirst { Math.abs(it - Prefs.rate) < 0.05f }
@@ -244,7 +254,7 @@ class Overlay(private val svc: SpeakService) {
     }
 
     fun refresh() {
-        ball?.text = if (svc.playing) "⏸" else "听"
+        ball?.background = ring(svc.playing)
         playView?.setImageResource(if (svc.playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
