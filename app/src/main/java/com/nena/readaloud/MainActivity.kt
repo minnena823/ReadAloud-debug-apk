@@ -82,6 +82,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navIcons: List<ImageView>
     private lateinit var navLabels: List<TextView>
     private var pendingCoverBook: Book? = null
+    private var markColor = -1
+    private lateinit var markRow: LinearLayout
     private val pickCover = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val b = pendingCoverBook
         pendingCoverBook = null
@@ -167,7 +169,7 @@ class MainActivity : AppCompatActivity() {
             h.tile.visibility = View.VISIBLE
             h.tile.text = ""
             h.spine.visibility = View.VISIBLE
-            h.tile.typeface = android.graphics.Typeface.SERIF
+            h.tile.typeface = android.graphics.Typeface.DEFAULT
             h.card.clipToOutline = true
             val radius = ctx.dp(if (grid) 6 else 4).toFloat()
             h.card.background = Pal.round(Pal.card, radius)
@@ -459,6 +461,10 @@ class MainActivity : AppCompatActivity() {
             override fun onTabReselected(t: TabLayout.Tab) {}
         })
         root.addView(subTabs)
+        markRow = LinearLayout(this)
+        markRow.setPadding(dp(12), dp(4), dp(12), 0)
+        markRow.visibility = View.GONE
+        root.addView(markRow)
 
         val host = FrameLayout(this)
         list = RecyclerView(this)
@@ -536,6 +542,7 @@ class MainActivity : AppCompatActivity() {
         minePage.view.visibility = if (p == 2) View.VISIBLE else View.GONE
         chips.visibility = if (p == 0) View.VISIBLE else View.GONE
         subTabs.visibility = if (p == 1) View.VISIBLE else View.GONE
+        markRow.visibility = if (p == 1 && sub == 2) View.VISIBLE else View.GONE
         searchBtn.visibility = if (p == 0) View.VISIBLE else View.GONE
         plusBtn.visibility = if (p == 0 || (p == 1 && sub == 0)) View.VISIBLE else View.GONE
         if (p != 0) searchRow.visibility = View.GONE
@@ -703,7 +710,12 @@ class MainActivity : AppCompatActivity() {
                 for (b in sorted(Store.books.filter { it.favorite && matchFilter(it) && (q.isEmpty() || matchQuery(it, q)) })) rows.add(Row.B(b))
             }
             2 -> {
-                for (m in Store.bookmarks.sortedByDescending { it.time }) {
+                markRow.removeAllViews()
+                markRow.addView(colorFilterRow(markColor, Pal.text, Pal.accent) {
+                    markColor = it
+                    rebuild()
+                })
+                for (m in Store.bookmarks.filter { markColor < 0 || it.color == markColor }.sortedByDescending { it.time }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }
             }

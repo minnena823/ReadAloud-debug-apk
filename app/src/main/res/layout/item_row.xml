@@ -21,9 +21,9 @@
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="3"
-            android:padding="3dp"
+            android:padding="5dp"
             android:textColor="#F6F1E7"
-            android:textSize="9sp" />
+            android:textSize="8sp" />
 
         <View
             android:id="@+id/spine"

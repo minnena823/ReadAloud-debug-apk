@@ -312,7 +312,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                 cm.setPrimaryClip(ClipData.newPlainText("text", plainText(pa, pb)))
                 Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
             }
-            4 -> AlertDialog.Builder(this).setTitle("划线颜色").setItems(BM.names) { _, w -> addMark(pa, pb, w, "") }.show()
+            4 -> AlertDialog.Builder(this).setTitle("划线颜色").colorItems { w -> addMark(pa, pb, w, "") }.show()
             5 -> readFrom(pa)
         }
     }
@@ -364,7 +364,60 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     }
 
     // ---------- gestures ----------
-    private fun onTap() {
+    private fun markAt(x: Float, y: Float): Bookmark? {
+        val l = txt.layout ?: return null
+        val s = svc ?: return null
+        if (ps.isEmpty()) return null
+        val yy = (y - txt.paddingTop).toInt()
+        if (yy < 0 || yy > l.height) return null
+        val line = l.getLineForVertical(yy)
+        if (x < l.getLineLeft(line) + txt.paddingLeft - dp(6) || x > l.getLineRight(line) + txt.paddingLeft + dp(6)) return null
+        val d = try {
+            txt.getOffsetForPosition(x, y)
+        } catch (e: Exception) {
+            return null
+        }
+        val pl = plainOfDisp(d)
+        return Store.bookmarks.filter {
+            it.bookId == book.id && it.chapter == s.chapter && it.start >= 0 && pl >= it.start && pl < it.end
+        }.minByOrNull { it.end - it.start }
+    }
+
+    private fun markDialog(m: Bookmark) {
+        val tail = if (m.memo.isNotEmpty()) "\n" + m.memo else ""
+        AlertDialog.Builder(this).setTitle(m.note.take(24) + tail)
+            .setItems(arrayOf("更改颜色", "写 / 改想法", "取消标记")) { _, w ->
+                when (w) {
+                    0 -> AlertDialog.Builder(this).colorItems { k ->
+                        m.color = k
+                        Store.save()
+                        applyAnnotations()
+                    }.show()
+                    1 -> {
+                        val et = EditText(this)
+                        et.setText(m.memo)
+                        AlertDialog.Builder(this).setTitle("想法").setView(et)
+                            .setPositiveButton("保存") { _, _ ->
+                                m.memo = et.text.toString().trim()
+                                Store.save()
+                            }.setNegativeButton("取消", null).show()
+                    }
+                    else -> {
+                        Store.bookmarks.removeAll { it.id == m.id }
+                        Store.save()
+                        applyAnnotations()
+                        Toast.makeText(this, "已取消标记", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }.show()
+    }
+
+    private fun onTap(x: Float, y: Float) {
+        val hit = markAt(x, y)
+        if (hit != null && !selActive) {
+            markDialog(hit)
+            return
+        }
         if (selActive || android.os.SystemClock.uptimeMillis() - selEnd < 500) return
         showMenu(!menuShown)
     }
@@ -450,7 +503,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         }
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                onTap()
+                onTap(e.x, e.y)
                 return true
             }
 
@@ -736,6 +789,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         tabs.setSelectedTabIndicatorColor(0xFFE53935.toInt())
         for (n in listOf("目录", "笔记", "书签")) tabs.addTab(tabs.newTab().setText(n))
         root.addView(tabs)
+        val filterHost = LinearLayout(this)
+        filterHost.setPadding(0, dp(6), 0, 0)
+        root.addView(filterHost)
+        var colorF = -1
         val info = TextView(this)
         info.setTextColor(0xFF888888.toInt())
         info.textSize = 13f
@@ -749,7 +806,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         var desc = false
 
         fun marks(memoOnly: Boolean): List<Bookmark> =
-            Store.bookmarks.filter { it.bookId == book.id && (!memoOnly || it.memo.isNotEmpty()) }
+            Store.bookmarks.filter { it.bookId == book.id && (!memoOnly || it.memo.isNotEmpty()) && (colorF < 0 || it.color == colorF) }
                 .sortedBy { it.chapter * 100000L + it.para }
 
         fun label(m: Bookmark): CharSequence {
@@ -763,6 +820,11 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         }
 
         fun fill(tab: Int) {
+            filterHost.removeAllViews()
+            if (tab != 0) filterHost.addView(colorFilterRow(colorF, th.fg, 0xFF1F7A6D.toInt()) {
+                colorF = it
+                fill(tab)
+            })
             if (tab == 0) {
                 info.text = "共" + c.count + "章 · " + (if (desc) "倒序(点击切换)" else "正序(点击切换)")
                 info.setOnClickListener {
@@ -780,7 +842,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                 lv.setSelection(maxOf(0, order.indexOf(s.chapter) - 3))
             } else {
                 val ms = marks(tab == 1)
-                info.text = if (ms.isEmpty()) (if (tab == 1) "还没有笔记(菜单里「加笔记」)" else "还没有书签") else "共" + ms.size + "条 · 长按可编辑"
+                info.text = if (ms.isEmpty()) (if (tab == 1) "还没有笔记" else "还没有书签") else "共" + ms.size + "条 · 长按可编辑"
                 info.setOnClickListener(null)
                 lv.adapter = SheetAdapter(ms.map { label(it) }, -1, th.fg)
                 lv.setOnItemClickListener { _, _, pos, _ ->
@@ -791,9 +853,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                     val m = ms[pos]
                     AlertDialog.Builder(this).setItems(arrayOf("改颜色", "写 / 改备注", "删除")) { _, w ->
                         when (w) {
-                            0 -> AlertDialog.Builder(this).setItems(BM.names) { _, k ->
+                            0 -> AlertDialog.Builder(this).colorItems { k ->
                                 m.color = k
                                 Store.save()
+                                applyAnnotations()
                                 fill(tab)
                             }.show()
                             1 -> {
@@ -803,12 +866,14 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                                     .setPositiveButton("保存") { _, _ ->
                                         m.memo = et.text.toString().trim()
                                         Store.save()
+                                        applyAnnotations()
                                         fill(tab)
                                     }.setNegativeButton("取消", null).show()
                             }
                             else -> {
                                 Store.bookmarks.removeAll { it.id == m.id }
                                 Store.save()
+                                applyAnnotations()
                                 fill(tab)
                             }
                         }
@@ -828,6 +893,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         tabs.getTabAt(startTab)?.select()
         fill(startTab)
         dlg.setContentView(root)
+        dlg.setOnDismissListener { applyAnnotations() }
         dlg.show()
     }
 

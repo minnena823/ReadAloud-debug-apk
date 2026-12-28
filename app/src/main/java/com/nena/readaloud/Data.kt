@@ -39,6 +39,40 @@ object BM {
     val names = arrayOf("● 红色", "● 橙色", "● 黄色", "● 绿色", "● 蓝色", "● 紫色")
 }
 
+fun Context.colorFilterRow(selected: Int, fg: Int, accent: Int, onPick: (Int) -> Unit): android.widget.LinearLayout {
+    val row = android.widget.LinearLayout(this)
+    row.orientation = android.widget.LinearLayout.HORIZONTAL
+    row.gravity = android.view.Gravity.CENTER_VERTICAL
+    fun chip(label: String, color: Int?, idx: Int) {
+        val t = android.widget.TextView(this)
+        t.text = label
+        t.textSize = if (color != null) 18f else 13f
+        t.gravity = android.view.Gravity.CENTER
+        t.setTextColor(color ?: fg)
+        t.setPadding(dp(12), dp(6), dp(12), dp(6))
+        if (idx == selected) t.background = Pal.round((accent and 0x00FFFFFF) or 0x33000000, dp(14).toFloat())
+        t.setOnClickListener { onPick(idx) }
+        row.addView(t)
+    }
+    chip("全部", null, -1)
+    for (i in BM.colors.indices) chip("●", BM.colors[i], i)
+    return row
+}
+
+fun androidx.appcompat.app.AlertDialog.Builder.colorItems(onPick: (Int) -> Unit): androidx.appcompat.app.AlertDialog.Builder {
+    val items = ArrayList<CharSequence>()
+    for ((i, n) in BM.names.withIndex()) {
+        val sp = android.text.SpannableString(n)
+        sp.setSpan(
+            android.text.style.ForegroundColorSpan(BM.colors[i]), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        sp.setSpan(android.text.style.RelativeSizeSpan(1.5f), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        items.add(sp)
+    }
+    val ad = android.widget.ArrayAdapter<CharSequence>(context, android.R.layout.simple_list_item_1, items)
+    return setAdapter(ad) { _, w -> onPick(w) }
+}
+
 class Playlist(val id: String, var name: String, val items: MutableList<String> = ArrayList())
 
 class Stats {
