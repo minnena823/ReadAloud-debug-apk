@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.cos
@@ -201,10 +202,10 @@ class Overlay(private val svc: SpeakService) {
         val w = dp(84)
         val h = dp(96)
         val radius = dp(150).toFloat()
-        val span = 140.0
+        val span: Double = 140.0
         val dirX = if (onRight) -1.0 else 1.0
         for ((i, v) in items.withIndex()) {
-            val ang = Math.toRadians(-span / 2 + span * i / (n - 1))
+            val ang = Math.toRadians(-span / 2.0 + span * i.toDouble() / (n - 1).toDouble())
             val fx = (cx + dirX * radius * cos(ang) + dirX * dp(10)).toFloat()
             val fy = (cy + radius * sin(ang)).toFloat()
             val px = (fx - w / 2f).toInt().coerceIn(dp(8), dm.widthPixels - w - dp(8))
