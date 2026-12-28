@@ -1,3 +1,6 @@
+import java.net.URL
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -73,8 +76,8 @@ val fetchPiperPlus = tasks.register("fetchPiperPlus") {
         piperOut.mkdirs()
         val tmp = File(temporaryDir, "pp.tar.gz")
         val url = "https://github.com/ayutaz/piper-plus/releases/download/$piperVer/libpiper_plus-android-arm64-v8a-$piperVer.tar.gz"
-        java.net.URL(url).openStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-        val md = java.security.MessageDigest.getInstance("SHA-256")
+        URL(url).openStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+        val md = MessageDigest.getInstance("SHA-256")
         tmp.inputStream().use { s ->
             val b = ByteArray(65536)
             while (true) {
@@ -83,7 +86,7 @@ val fetchPiperPlus = tasks.register("fetchPiperPlus") {
                 md.update(b, 0, n)
             }
         }
-        val hex = md.digest().joinToString("") { "%02x".format(it) }
+        val hex = md.digest().joinToString("") { b -> "%02x".format(b) }
         check(hex == piperSha) { "piper-plus sha256 mismatch: $hex" }
         project.copy {
             from(project.tarTree(project.resources.gzip(tmp)))
