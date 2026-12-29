@@ -216,6 +216,15 @@ object Voices {
             "轻量中文女声。"
         ),
         VoiceModel(
+            "sherpa-onnx-vits-zh-ll", "VITS 中文 5 声音(ll)", "vits", listOf("zh"), "约 113MB",
+            "5 个中文声音,支持数字、日期、电话号码读法。带词典和分词,断句比 Piper 中文更自然。",
+            listOf(Speaker(0, "声音 1", "zh"), Speaker(1, "声音 2", "zh"), Speaker(2, "声音 3", "zh"), Speaker(3, "声音 4", "zh"), Speaker(4, "声音 5", "zh"))
+        ),
+        VoiceModel(
+            "vits-zh-hf-fanchen-wnj", "VITS 中文男声(wnj)", "vits", listOf("zh"), "约 114MB",
+            "单一中文男声,带词典,16kHz。"
+        ),
+        VoiceModel(
             "vits-piper-en_US-amy-low", "Piper 英文 amy", "vits", listOf("en"), "约 60MB",
             "轻量英文女声。"
         ),
@@ -226,7 +235,60 @@ object Voices {
     )
 
     // 所有 Kokoro 音库排在最下面,其余保持原有相对顺序(sortedBy 是稳定排序)
-    val list: List<VoiceModel> = all.sortedBy { if (it.type == "kokoro") 1 else 0 }
+    private val baseList: List<VoiceModel> = all.sortedBy { if (it.type == "kokoro") 1 else 0 }
+    val list: List<VoiceModel> get() = baseList + onlineModels()
+
+    fun pauseScale(): Float {
+        val c = appCtx ?: return 1f
+        return c.getSharedPreferences("voices", Context.MODE_PRIVATE).getFloat("pause_scale", 1f)
+    }
+
+    fun setPauseScale(ctx: Context, v: Float) {
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putFloat("pause_scale", v).apply()
+    }
+
+    private fun onlineArr(ctx: Context): org.json.JSONArray = try {
+        org.json.JSONArray(ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).getString("online", "[]"))
+    } catch (e: Exception) {
+        org.json.JSONArray()
+    }
+
+    fun addOnline(ctx: Context, o: org.json.JSONObject) {
+        val a = onlineArr(ctx)
+        a.put(o)
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putString("online", a.toString()).apply()
+    }
+
+    fun removeOnline(ctx: Context, id: String) {
+        val a = onlineArr(ctx)
+        val b = org.json.JSONArray()
+        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") != id) b.put(a.getJSONObject(i))
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putString("online", b.toString()).apply()
+    }
+
+    fun onlineConfig(id: String): org.json.JSONObject? {
+        val c = appCtx ?: return null
+        val a = onlineArr(c)
+        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") == id) return a.getJSONObject(i)
+        return null
+    }
+
+    fun onlineModels(): List<VoiceModel> {
+        val c = appCtx ?: return emptyList()
+        val a = onlineArr(c)
+        val out = ArrayList<VoiceModel>()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            val kind = if (o.optString("kind") == "azure") "Azure 语音服务" else "OpenAI 兼容接口"
+            out.add(
+                VoiceModel(
+                    o.getString("id"), o.optString("name", "在线音库"), "online", listOf(o.optString("lang", "zh")), "在线",
+                    kind + " · " + o.optString("voice") + "。需要联网,朗读的文字会发送给服务商。"
+                )
+            )
+        }
+        return out
+    }
 
     fun find(id: String): VoiceModel? = list.firstOrNull { it.id == id }
 
@@ -235,9 +297,10 @@ object Voices {
     fun dictDir(ctx: Context): File = File(File(ctx.filesDir, "voices"), "_dic")
 
     fun installed(ctx: Context, m: VoiceModel): Boolean =
-        File(dir(ctx, m), ".ok").exists() && (m.type != "piperplus" || File(dictDir(ctx), "sys.dic").exists())
+        m.type == "online" || File(dir(ctx, m), ".ok").exists() && (m.type != "piperplus" || File(dictDir(ctx), "sys.dic").exists())
 
     fun delete(ctx: Context, m: VoiceModel) {
+        if (m.type == "online") removeOnline(ctx, m.id)
         dir(ctx, m).deleteRecursively()
         for (k in listOf("zh", "ja", "en")) if (Prefs.voice(k) == m.id) Prefs.setVoice(k, "")
     }
@@ -626,7 +689,7 @@ object Voices {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val n = NotificationCompat.Builder(ctx, "voice_err")
-                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setSmallIcon(R.drawable.ic_stat_logo)
                 .setContentTitle(title)
                 .setContentText("点开查看完整原因")
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -710,6 +773,11 @@ object Voices {
     }
 
     private fun loadInner(ctx: Context, m: VoiceModel): TtsVoice {
+        if (m.type == "online") {
+            val o = onlineConfig(m.id) ?: throw IllegalStateException("在线音库的配置不存在")
+            clearMarker()
+            return OnlineVoice(m.id, o)
+        }
         try {
             System.loadLibrary("onnxruntime")
         } catch (e: Throwable) {

@@ -154,6 +154,7 @@ class VoiceActivity : AppCompatActivity() {
 
     private fun render() {
         val k = cur
+        Voices.appCtx = applicationContext
         window.statusBarColor = Pal.bg
         root.setBackgroundColor(Pal.bg)
         tabs.setBackgroundColor(Pal.bg)
@@ -187,7 +188,7 @@ class VoiceActivity : AppCompatActivity() {
             if (sps.isEmpty()) {
                 val sid = Voices.defaultSid(m, k)
                 box.addView(
-                    voiceRow(m.name, "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }
+                    voiceRow(m.name, if (m.type == "online") "在线音库" else "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }
                 )
             } else {
                 for (sp in sps) {
@@ -207,6 +208,8 @@ class VoiceActivity : AppCompatActivity() {
         }
 
         box.addView(section("音库管理"))
+        box.addView(link("＋ 添加在线音库(Azure / OpenAI 兼容)") { onlineDialog() })
+        box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
         if (Voices.lastError(this).isNotEmpty()) {
             box.addView(link("查看上次报错详情") { showError() })
         }
@@ -303,6 +306,81 @@ class VoiceActivity : AppCompatActivity() {
             return
         }
         render()
+    }
+
+    private val pauseVals = floatArrayOf(0f, 0.6f, 1.0f, 1.4f, 1.8f)
+    private val pauseNames = arrayOf("无额外停顿", "较短", "标准", "较长", "很长")
+
+    private fun pauseIdx(): Int {
+        val c = Voices.pauseScale()
+        var best = 2
+        for (i in pauseVals.indices) if (Math.abs(pauseVals[i] - c) < Math.abs(pauseVals[best] - c)) best = i
+        return best
+    }
+
+    private fun pauseDialog() {
+        AlertDialog.Builder(this).setTitle("朗读停顿(逗号、句号、段落之间的间隔)")
+            .setSingleChoiceItems(pauseNames, pauseIdx()) { d, w ->
+                Voices.setPauseScale(this, pauseVals[w])
+                d.dismiss()
+                Toast.makeText(this, "下一句起生效", Toast.LENGTH_SHORT).show()
+                render()
+            }
+            .setNegativeButton("关闭", null).show()
+    }
+
+    private fun onlineDialog() {
+        AlertDialog.Builder(this).setTitle("添加在线音库")
+            .setItems(arrayOf("Azure 语音服务(有每月免费额度)", "OpenAI 兼容接口(OpenAI 或自建服务)")) { _, w -> onlineForm(w == 0) }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun onlineForm(azure: Boolean) {
+        val k = cur
+        val defVoice = if (azure) {
+            when (k) {
+                "ja" -> "ja-JP-NanamiNeural"
+                "zh" -> "zh-CN-XiaoxiaoNeural"
+                else -> "en-US-JennyNeural"
+            }
+        } else "alloy"
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        fun add(label: String, def: String): android.widget.EditText {
+            val t = tv(label, 12f, Pal.sub)
+            t.setPadding(0, dp(8), 0, 0)
+            box.addView(t)
+            val e = Dialogs.field(this, "", def)
+            box.addView(e)
+            return e
+        }
+        val name = add("名称", if (azure) "Azure " + langNames[k] else "在线 " + langNames[k])
+        val ep = if (azure) add("区域(如 japaneast、eastasia)", "japaneast") else add("接口地址", "https://api.openai.com/v1")
+        val key = add("密钥", "")
+        val model = if (azure) null else add("模型", "tts-1")
+        val voice = add("声音名", defVoice)
+        val sv = android.widget.ScrollView(this)
+        sv.addView(box)
+        AlertDialog.Builder(this).setTitle("添加" + langNames[k] + "在线音库").setView(Dialogs.wrap(this, sv))
+            .setPositiveButton("保存") { _, _ ->
+                if (key.text.toString().isBlank() || ep.text.toString().isBlank()) {
+                    Toast.makeText(this, "区域/地址和密钥不能为空", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val o = org.json.JSONObject()
+                o.put("id", "online:" + java.util.UUID.randomUUID().toString())
+                o.put("name", name.text.toString().trim().ifEmpty { "在线音库" })
+                o.put("kind", if (azure) "azure" else "openai")
+                o.put("endpoint", ep.text.toString().trim())
+                o.put("key", key.text.toString().trim())
+                o.put("voice", voice.text.toString().trim())
+                o.put("model", model?.text?.toString()?.trim() ?: "")
+                o.put("lang", k)
+                Voices.addOnline(this, o)
+                Toast.makeText(this, "已添加,在上方列表里点试听", Toast.LENGTH_LONG).show()
+                render()
+            }
+            .setNegativeButton("取消", null).show()
     }
 
     private fun plusSpeedDialog() {

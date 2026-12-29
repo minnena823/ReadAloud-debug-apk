@@ -49,7 +49,7 @@ class DownloadService : Service() {
         val name = Voices.find(id)?.name ?: "音库"
         val st = Voices.status[id] ?: "处理中…"
         return NotificationCompat.Builder(this, CH)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_logo)
             .setContentTitle("音库:$name")
             .setContentText(st)
             .setOngoing(true)

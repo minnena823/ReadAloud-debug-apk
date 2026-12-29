@@ -125,6 +125,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Voices.appCtx = applicationContext
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel(CH, "朗读", NotificationManager.IMPORTANCE_LOW)
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
@@ -153,7 +154,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     if (action == A_FAV) handler.post {
                         toggleFavorite()
                         refreshUi()
-                    }
+                    } else if (action == "open") handler.post { openReader() }
                 }
             })
             ms.isActive = true
@@ -260,6 +261,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             val fav = b?.favorite == true
             ms.setPlaybackState(
                 PlaybackState.Builder().setActions(actions)
+                    .addCustomAction(PlaybackState.CustomAction.Builder("open", "打开", R.drawable.ic_stat_logo).build())
                     .addCustomAction(
                         PlaybackState.CustomAction.Builder(
                             A_FAV, if (fav) "已收藏" else "收藏", if (fav) R.drawable.ic_heart_fill else R.drawable.ic_heart
@@ -654,14 +656,16 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         var first = true
         while (i < text.length) {
             val end = minOf(text.length, i + max)
-            val last = if (end >= text.length) 1 else 0
             t.speak(
                 text.substring(i, end), if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
-                null, "$g:$para:$sent:$last"
+                null, "$g:$para:$sent:0"
             )
             first = false
             i = end
         }
+        val rsAll = Sent.ranges(p)
+        val ms = (Sent.pauseMs(text, sent >= rsAll.size - 1) * Voices.pauseScale() / Prefs.rate.coerceIn(0.6f, 2.5f)).toLong()
+        t.playSilentUtterance(maxOf(ms, 30L), if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, "$g:$para:$sent:1")
         listener?.onPosition()
         updateNotif()
         overlay?.refresh()
@@ -725,7 +729,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     val st = Sent.text(txt, rs[s]).trim()
                     if (Sent.speakable(st)) {
                         val r = voice.generate(st, sid, speed)
-                        put(Item(curCh, p, s, st.count { !it.isWhitespace() }, r.first, r.second, false))
+                        val ms = (Sent.pauseMs(st, s == rs.size - 1) * Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)).toInt()
+                        val pad = (r.second.toLong() * ms / 1000L).toInt().coerceAtLeast(0)
+                        val pcm = if (pad > 0) r.first.copyOf(r.first.size + pad) else r.first
+                        put(Item(curCh, p, s, st.count { !it.isWhitespace() }, pcm, r.second, false))
                     }
                     s++
                 }

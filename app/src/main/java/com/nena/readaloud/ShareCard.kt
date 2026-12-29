@@ -91,14 +91,18 @@ object ShareCard {
         t2.textSize = 32f
         val authorText = if (author.isNotBlank()) TextUtils.ellipsize(author, t2, textW.toFloat(), TextUtils.TruncateAt.END).toString() else ""
 
-        val top = outer + (if (style == 1) 170 else 230)
+        val top0 = outer + (if (style == 1) 170 else 230) + 120
+        val bodyH = layout.height + 80 + 40 + titleLayout.height + 46 + (if (authorText.isNotEmpty()) 20 else -30)
+        val footH = 90
+        val h0 = top0 + bodyH + 120 + footH + 130 + outer
+        val minH = (w * 1.36f).toInt()
+        val extra = maxOf(0, minH - h0) / 2
+        val top = top0 + extra
         val ruleY = top + layout.height + 80
         val titleTop = ruleY + 40
         val authorBase = titleTop + titleLayout.height + 46
-        val contentEnd = authorBase + (if (authorText.isNotEmpty()) 20 else -30)
-        val footH = 90
-        val h = contentEnd + 120 + footH + outer
-        val footBase = h - outer - 60
+        val h = h0 + 2 * extra
+        val footBase = h - outer - 130
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)

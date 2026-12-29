@@ -97,7 +97,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private var spannable: Spannable? = null
     private var ps = IntArray(0)
     private var ds = IntArray(0)
-    private var curSpan: BackgroundColorSpan? = null
+    private var curSpan: ForegroundColorSpan? = null
     private val annSpans = ArrayList<Any>()
     private val rates = floatArrayOf(1.0f, 1.2f, 1.5f, 1.8f, 2.0f, 0.8f)
     private val dash = DashDrawable()
@@ -273,9 +273,43 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val rs = Sent.ranges(s.paras[p])
         val r = rs.getOrNull(s.sent.coerceIn(0, rs.size - 1)) ?: return
         if (r.isEmpty()) return
-        val span = BackgroundColorSpan(Themes.cur().hl)
+        val span = ForegroundColorSpan(if (Prefs.night) 0xFF7AB8FF.toInt() else 0xFF1565C0.toInt())
         sp.setSpan(span, ds[p] + r.first, ds[p] + r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         curSpan = span
+    }
+
+    private fun turnChapter(dir: Int, action: () -> Unit) {
+        val w = scroll.width
+        val h = scroll.height
+        val root = window.decorView as? FrameLayout
+        if (w <= 0 || h <= 0 || root == null) {
+            action()
+            return
+        }
+        val bmp = try {
+            val b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            scroll.draw(android.graphics.Canvas(b))
+            b
+        } catch (e: Throwable) {
+            null
+        }
+        action()
+        if (bmp == null) return
+        val loc = IntArray(2)
+        scroll.getLocationInWindow(loc)
+        val iv = ImageView(this)
+        iv.setImageBitmap(bmp)
+        val lp = FrameLayout.LayoutParams(w, h)
+        lp.leftMargin = loc[0]
+        lp.topMargin = loc[1]
+        root.addView(iv, lp)
+        val shadow = 0f
+        scroll.translationX = dir * w * 1f
+        val dur = 280L
+        val ip = android.view.animation.DecelerateInterpolator(1.6f)
+        scroll.animate().translationX(shadow).setDuration(dur).setInterpolator(ip).start()
+        iv.animate().translationX(-dir * w * 0.35f).alpha(0.2f).setDuration(dur).setInterpolator(ip)
+            .withEndAction { root.removeView(iv) }.start()
     }
 
     private fun scrollToDisp(d: Int, margin: Int) {
@@ -561,8 +595,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         findViewById<View>(R.id.bBack).setOnClickListener { finish() }
         findViewById<View>(R.id.bSearch).setOnClickListener { showSearch() }
         findViewById<View>(R.id.bMark).setOnClickListener { showMarks() }
-        findViewById<View>(R.id.tvPrevCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter - 1) } }
-        findViewById<View>(R.id.tvNextCh).setOnClickListener { svc?.let { it.gotoChapter(it.chapter + 1) } }
+        findViewById<View>(R.id.tvPrevCh).setOnClickListener { svc?.let { s0 -> turnChapter(-1) { s0.gotoChapter(s0.chapter - 1) } } }
+        findViewById<View>(R.id.tvNextCh).setOnClickListener { svc?.let { s0 -> turnChapter(1) { s0.gotoChapter(s0.chapter + 1) } } }
         findViewById<View>(R.id.bToc).setOnClickListener { showToc() }
         findViewById<View>(R.id.bBright).setOnClickListener { showBrightness() }
         findViewById<View>(R.id.bNight).setOnClickListener { toggleNight() }
@@ -598,7 +632,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                 val cnt = it.content?.count ?: 0
                 if (target in 0 until cnt) {
                     clearSearch()
-                    it.gotoChapter(target)
+                    turnChapter(dir) { it.gotoChapter(target) }
                     Toast.makeText(this, "第" + (target + 1) + "章", Toast.LENGTH_SHORT).show()
                 }
             }
