@@ -59,6 +59,21 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
             if (!okOnce) {
                 okOnce = true
                 Voices.clearMarker()
+                var peak = 0f
+                var sum = 0.0
+                for (x in r.first) {
+                    val a = Math.abs(x)
+                    if (a > peak) peak = a
+                    sum += a
+                }
+                val avg = if (r.first.isNotEmpty()) sum / r.first.size else 0.0
+                Voices.appCtx?.let {
+                    Voices.recordError(
+                        it, "piper-plus 首次合成信息(仅供排查)",
+                        "采样率 " + sr + ",样本数 " + r.first.size + "(约 " + (r.first.size * 10 / maxOf(sr, 1) / 10.0) + " 秒),峰值 " + peak +
+                            ",平均幅度 " + avg + "。\n峰值接近 0 表示合成出来的是静音;峰值远大于 1 表示数值范围不对。\n" + info
+                    )
+                }
             }
             r
         } catch (e: Throwable) {

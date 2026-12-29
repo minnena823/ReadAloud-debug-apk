@@ -55,7 +55,7 @@ android {
     }
 }
 
-val sherpaVer = "1.12.29"
+val sherpaVer = "1.12.34"
 val sherpaAar = layout.projectDirectory.file("libs/sherpa-onnx-static-link-onnxruntime-$sherpaVer.aar").asFile
 val sherpaUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/$sherpaVer/sherpa-onnx-static-link-onnxruntime-$sherpaVer.aar"
 val sherpaStatic: Boolean = run {
@@ -84,7 +84,7 @@ dependencies {
         implementation(files(sherpaAar))
         implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     } else {
-        implementation("com.github.k2-fsa:sherpa-onnx:v1.12.29")
+        implementation("com.github.k2-fsa:sherpa-onnx:v1.12.34")
     }
     implementation("org.apache.commons:commons-compress:1.26.2")
 }
