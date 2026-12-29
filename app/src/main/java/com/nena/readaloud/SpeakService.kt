@@ -7,10 +7,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -22,7 +26,6 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
-import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
@@ -38,6 +41,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         const val A_NEXT = "next"
         const val A_PREV = "prev"
         const val A_STOP = "stop"
+        const val A_FAV = "fav"
         const val A_OVERLAY = "overlay"
         const val A_PLAYLIST = "playlist"
         var instance: SpeakService? = null
@@ -85,6 +89,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     private var sherpa: TtsVoice? = null
     private var useSherpa = false
     private var loadingVoice = false
+    private var session: MediaSession? = null
     var plIds: List<String> = emptyList()
         private set
     private var plOrder: List<Int> = emptyList()
@@ -125,6 +130,29 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
         }
         wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "readaloud:tts")
+        try {
+            val ms = MediaSession(this, "ReadAloud")
+            ms.setCallback(object : MediaSession.Callback() {
+                override fun onPlay() {
+                    handler.post { play() }
+                }
+
+                override fun onPause() {
+                    handler.post { pause() }
+                }
+
+                override fun onSkipToNext() {
+                    handler.post { stepSent(1) }
+                }
+
+                override fun onSkipToPrevious() {
+                    handler.post { stepSent(-1) }
+                }
+            })
+            ms.isActive = true
+            session = ms
+        } catch (e: Throwable) {
+        }
         val google = "com.google.android.tts"
         val hasGoogle = try {
             packageManager.getPackageInfo(google, 0)
@@ -171,6 +199,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             A_TOGGLE -> if (playing) pause() else play()
             A_NEXT -> stepSent(1)
             A_PREV -> stepSent(-1)
+            A_FAV -> {
+                toggleFavorite()
+                refreshUi()
+            }
             A_STOP -> stopAll()
             A_OVERLAY -> setOverlay(Prefs.overlay)
             A_PLAYLIST -> startPlaylist(
@@ -190,11 +222,35 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun updateSession() {
+        val ms = session ?: return
+        try {
+            val b = book
+            ms.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, b?.title ?: "朗读")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, b?.author ?: "")
+                    .build()
+            )
+            val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+            ms.setPlaybackState(
+                PlaybackState.Builder().setActions(actions)
+                    .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                    .build()
+            )
+        } catch (e: Throwable) {
+        }
+    }
+
     private fun buildNotification(): Notification {
         fun act(a: String, req: Int): PendingIntent = PendingIntent.getService(
             this, req, Intent(this, SpeakService::class.java).setAction(a),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+
+        fun action(res: Int, label: String, a: String, req: Int): Notification.Action =
+            Notification.Action.Builder(Icon.createWithResource(this, res), label, act(a, req)).build()
 
         val open = PendingIntent.getActivity(
             this, 9,
@@ -202,24 +258,29 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val c = content
-        val sub = if (c != null && chapter < c.count) c.titles[chapter] else ""
-        return NotificationCompat.Builder(this, CH)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+        updateSession()
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH) else Notification.Builder(this)
+        val fav = book?.favorite == true
+        b.setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(book?.title ?: "朗读")
-            .setContentText(sub)
             .setContentIntent(open)
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .addAction(android.R.drawable.ic_media_previous, "上一句", act(A_PREV, 1))
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(action(android.R.drawable.ic_media_previous, "后退", A_PREV, 1))
             .addAction(
-                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                if (playing) "暂停" else "播放", act(A_TOGGLE, 2)
+                action(
+                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (playing) "暂停" else "播放", A_TOGGLE, 2
+                )
             )
-            .addAction(android.R.drawable.ic_media_next, "下一句", act(A_NEXT, 3))
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", act(A_STOP, 4))
-            .build()
+            .addAction(action(android.R.drawable.ic_media_next, "快进", A_NEXT, 3))
+            .addAction(action(if (fav) R.drawable.ic_star_fill else R.drawable.ic_star, if (fav) "已收藏" else "收藏", A_FAV, 4))
+        val style = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
+        session?.let { style.setMediaSession(it.sessionToken) }
+        b.setStyle(style)
+        return b.build()
     }
 
     private fun updateNotif() {
@@ -681,6 +742,9 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     }
                 }
             } catch (e: Throwable) {
+                if (gen == g) {
+                    Voices.appCtx?.let { Voices.recordError(it, "播放出错", Voices.describe(e)) }
+                }
             } finally {
                 try {
                     track?.pause()
@@ -874,6 +938,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         tts?.stop()
         tts?.shutdown()
         content?.close()
+        try {
+            session?.release()
+        } catch (e: Throwable) {
+        }
         val v = sherpa
         sherpa = null
         if (v != null) Thread { v.release() }.start()
