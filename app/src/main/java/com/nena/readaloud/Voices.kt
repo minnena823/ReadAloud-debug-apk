@@ -41,7 +41,7 @@ interface TtsVoice {
     fun release()
 }
 
-class PlusVoice(override val id: String, private var handle: Long, private val sr: Int, private val baseLen: Float) : TtsVoice {
+class PlusVoice(override val id: String, private var handle: Long, private val sr: Int, private val baseLen: Float, private val info: String = "") : TtsVoice {
     private val lock = ReentrantLock()
     private var okOnce = false
 
@@ -50,6 +50,12 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
         val ls = if (Math.abs(speed - 1f) < 0.01f) 0f else (baseLen / speed).coerceIn(0.5f, 2.5f)
         try {
             val r = Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
+            if (r.first.isEmpty() || sr <= 0) {
+                val msg = "piper-plus 合成返回了空音频(采样率 " + sr + ",样本数 " + r.first.size + ")。声音编号 " + sid +
+                    ",length_scale " + ls + "。\n" + info
+                Voices.appCtx?.let { Voices.recordError(it, "合成结果为空", msg) }
+                throw IllegalStateException(msg)
+            }
             if (!okOnce) {
                 okOnce = true
                 Voices.clearMarker()
@@ -451,6 +457,47 @@ object Voices {
         }
     }
 
+    private fun exitInfo(ctx: Context): String {
+        if (Build.VERSION.SDK_INT < 30) return ""
+        return try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val list = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 3)
+            val sb = StringBuilder()
+            for (e in list) {
+                sb.append("\n[系统记录] 退出原因码 ").append(e.reason).append(",状态 ").append(e.status)
+                    .append(",说明:").append(e.description ?: "").append('\n')
+                if (e.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                    try {
+                        val bytes = e.traceInputStream?.use { it.readBytes() } ?: ByteArray(0)
+                        val runs = ArrayList<String>()
+                        val cur = StringBuilder()
+                        for (b in bytes) {
+                            val ch = b.toInt() and 0xFF
+                            if (ch in 32..126) {
+                                cur.append(ch.toChar())
+                            } else {
+                                if (cur.length >= 5) runs.add(cur.toString())
+                                cur.setLength(0)
+                            }
+                        }
+                        if (cur.length >= 5) runs.add(cur.toString())
+                        val keep = runs.filter {
+                            it.contains(".so") || it.contains("SIG") || it.contains("bort") || it.contains("fault") ||
+                                it.contains("Fatal") || it.contains("what") || it.contains("terminate")
+                        }.distinct().take(40)
+                        sb.append(keep.joinToString("\n")).append('\n')
+                    } catch (t: Throwable) {
+                        sb.append("(读取崩溃堆栈失败:").append(t.message).append(")\n")
+                    }
+                    break
+                }
+            }
+            sb.toString()
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
     fun recoverFromCrash(ctx: Context) {
         try {
             val f = File(ctx.filesDir, "voice_loading.txt")
@@ -462,7 +509,7 @@ object Voices {
             recordError(
                 ctx, "「" + m.name + "」导致应用闪退",
                 "上次加载或朗读该音库时,应用发生了原生库崩溃(没有 Java 报错信息)。已自动把使用它的语言改回系统语音,避免反复闪退。\n" +
-                    "常见原因:原生库冲突(onnxruntime / libc++_shared 版本不一致)。请把这段文字发给开发者。"
+                    "常见原因:原生库冲突(onnxruntime / libc++_shared 版本不一致)。请把这段文字发给开发者。\n" + exitInfo(ctx)
             )
         } catch (e: Exception) {
         }
@@ -602,7 +649,11 @@ object Voices {
             val h = PiperPlusNative.create(
                 File(d, "model.onnx").absolutePath, cfgFile.absolutePath, dictDir(ctx).absolutePath
             )
-            return PlusVoice(m.id, h, PiperPlusNative.sampleRate(h), if (baseLen > 0f) baseLen else 1f)
+            val dd = dictDir(ctx)
+            val pinfo = "模型:" + File(d, "model.onnx").length() / 1024 + "KB;config.json:" + (if (cfgFile.exists()) "存在" else "缺失") +
+                ";字典目录:" + (if (dd.isDirectory) "存在,共 " + (dd.list()?.size ?: 0) + " 项(" + (dd.list()?.sorted()?.take(12)?.joinToString(",") ?: "") + ")" else "不存在") +
+                ";句柄:" + h
+            return PlusVoice(m.id, h, PiperPlusNative.sampleRate(h), if (baseLen > 0f) baseLen else 1f, pinfo)
         }
         fun path(n: String) = File(d, n).absolutePath
         val onnx = d.listFiles { x -> x.isFile && x.name.endsWith(".onnx") }?.firstOrNull()?.absolutePath
