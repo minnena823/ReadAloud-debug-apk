@@ -76,7 +76,46 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
     }
 }
 
-class SherpaVoice(override val id: String, private val tts: OfflineTts, private val info: String = "", private val known: Set<Char>? = null) : TtsVoice {
+class SherpaVoice(
+    override val id: String, private val tts: OfflineTts, private val info: String = "",
+    private val keys: Set<String>? = null, private val maxKey: Int = 1, private val hasFst: Boolean = false
+) : TtsVoice {
+    private val keepPunct = "，。！？、；：,.!?;:…—"
+
+    private fun clean(text: String): String {
+        val ks = keys ?: return if (text.any { it.isLetterOrDigit() }) text else ""
+        val low = text.lowercase()
+        val sb = StringBuilder()
+        var core = 0
+        var i = 0
+        while (i < text.length) {
+            var matched = 0
+            var l = minOf(maxKey, low.length - i)
+            while (l >= 1) {
+                if (ks.contains(low.substring(i, i + l))) {
+                    matched = l
+                    break
+                }
+                l--
+            }
+            if (matched > 0) {
+                sb.append(text, i, i + matched)
+                core += matched
+                i += matched
+            } else {
+                val ch = text[i]
+                if (hasFst && ch.isDigit()) {
+                    sb.append(ch)
+                    core++
+                } else if (keepPunct.indexOf(ch) >= 0) {
+                    sb.append(ch)
+                }
+                i++
+            }
+        }
+        return if (core > 0) sb.toString() else ""
+    }
+
     private val lock = ReentrantLock()
     private var okOnce = false
     private val nSpk: Int = try {
@@ -87,14 +126,8 @@ class SherpaVoice(override val id: String, private val tts: OfflineTts, private 
 
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         val s = if (nSpk > 0 && (sid < 0 || sid >= nSpk)) 0 else sid
-        var speakable = false
-        for (ch in text) {
-            if (if (known != null) ch in known else ch.isLetterOrDigit()) {
-                speakable = true
-                break
-            }
-        }
-        if (!speakable) {
+        val cleaned = clean(text)
+        if (cleaned.isEmpty()) {
             val sr0 = try {
                 tts.sampleRate()
             } catch (e: Throwable) {
@@ -113,7 +146,7 @@ class SherpaVoice(override val id: String, private val tts: OfflineTts, private 
         wd.isDaemon = true
         wd.start()
         try {
-            val a = tts.generate(text = text, sid = s, speed = speed)
+            val a = tts.generate(text = cleaned, sid = s, speed = speed)
             if (a.samples.isEmpty() || a.sampleRate <= 0) {
                 val msg = "合成返回了空音频(采样率 " + a.sampleRate + ",样本数 " + a.samples.size + ")。声音编号 " + s +
                     ",语速 " + speed + "。\n" + info
@@ -731,21 +764,25 @@ object Voices {
         val info = "模型目录:" + (d.list()?.sorted()?.take(30)?.joinToString(",") ?: "(空)") +
             "\nespeak-ng-data:" + (if (espDir.isDirectory) "存在,共 " + (espDir.list()?.size ?: 0) + " 项" else "不存在") +
             ";lexicon:" + (if (lex.isEmpty()) "无" else "有") + ";dict:" + (if (dict.isEmpty()) "无" else "有")
-        var known: Set<Char>? = null
+        var keySet: Set<String>? = null
+        var maxKey = 1
         if (m.type == "vits" && lex.isNotEmpty()) {
             try {
-                val set = HashSet<Char>()
+                val set = HashSet<String>()
                 for (p in lex.split(",")) {
                     File(p).forEachLine { line ->
                         val sp = line.indexOf(' ')
-                        val key = if (sp > 0) line.substring(0, sp) else line
-                        for (c in key) set.add(c)
+                        val key = (if (sp > 0) line.substring(0, sp) else line).lowercase()
+                        if (key.isNotEmpty()) {
+                            set.add(key)
+                            if (key.length > maxKey) maxKey = key.length
+                        }
                     }
                 }
-                if (set.isNotEmpty()) known = set
+                if (set.isNotEmpty()) keySet = set
             } catch (e: Throwable) {
             }
         }
-        return SherpaVoice(m.id, OfflineTts(config = cfg), info, known)
+        return SherpaVoice(m.id, OfflineTts(config = cfg), info, keySet, maxKey, fsts.isNotEmpty())
     }
 }

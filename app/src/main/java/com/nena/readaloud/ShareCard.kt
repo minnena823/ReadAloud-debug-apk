@@ -92,13 +92,13 @@ object ShareCard {
         val authorText = if (author.isNotBlank()) TextUtils.ellipsize(author, t2, textW.toFloat(), TextUtils.TruncateAt.END).toString() else ""
 
         val top = outer + (if (style == 1) 170 else 230)
-        val ruleY = top + layout.height + 90
-        val titleTop = ruleY + 36
+        val ruleY = top + layout.height + 80
+        val titleTop = ruleY + 40
         val authorBase = titleTop + titleLayout.height + 46
-        val contentEnd = authorBase + (if (authorText.isNotEmpty()) 24 else -30)
-        val footH = 200
-        val footTop = contentEnd + 70
-        val h = footTop + footH + outer
+        val contentEnd = authorBase + (if (authorText.isNotEmpty()) 20 else -30)
+        val footH = 90
+        val h = contentEnd + 120 + footH + outer
+        val footBase = h - outer - 60
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -127,12 +127,12 @@ object ShareCard {
         layout.draw(c)
         c.restore()
 
-        val line = Paint()
-        line.color = (sc.sub and 0x00FFFFFF) or 0x55000000
+        val line = Paint(Paint.ANTI_ALIAS_FLAG)
+        line.color = sc.accent
         if (centered) {
-            c.drawRect(w / 2f - 60f, ruleY.toFloat(), w / 2f + 60f, (ruleY + 3).toFloat(), line)
+            c.drawRoundRect(RectF(w / 2f - 28f, ruleY.toFloat(), w / 2f + 28f, (ruleY + 5).toFloat()), 3f, 3f, line)
         } else {
-            c.drawRect(pad.toFloat(), ruleY.toFloat(), (pad + 120).toFloat(), (ruleY + 3).toFloat(), line)
+            c.drawRoundRect(RectF(pad.toFloat(), ruleY.toFloat(), (pad + 56).toFloat(), (ruleY + 5).toFloat()), 3f, 3f, line)
         }
         c.save()
         c.translate(pad.toFloat(), titleTop.toFloat())
@@ -143,37 +143,34 @@ object ShareCard {
             c.drawText(authorText, if (centered) w / 2f else pad.toFloat(), authorBase.toFloat(), t2)
         }
 
-        val hair = Paint()
-        hair.color = (sc.sub and 0x00FFFFFF) or 0x33000000
-        c.drawRect(pad.toFloat(), footTop.toFloat(), (w - pad).toFloat(), (footTop + 2).toFloat(), hair)
-
         val tm = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tm.color = sc.sub
         tm.textSize = 24f
-        val ts = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.CHINA).format(Date(time))
-        val logoSize = 44
+        val ts = SimpleDateFormat("yyyy.MM.dd  HH:mm", Locale.CHINA).format(Date(time))
+        val logoSize = 40
         val lg = logo(ctx, logoSize)
         val tb = TextPaint(Paint.ANTI_ALIAS_FLAG)
-        tb.color = sc.accent
-        tb.textSize = 28f
+        tb.color = sc.sub
+        tb.textSize = 26f
         tb.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         tb.letterSpacing = 0.06f
         val brand = "书叶集"
-        val dateY = footTop + 62
-        val logoTop = footTop + 92
-        val textBase = logoTop + logoSize / 2f + 10f
+        val logoTop = footBase - logoSize / 2f - 8f
         if (centered) {
             tm.textAlign = Paint.Align.CENTER
-            c.drawText(ts, w / 2f, dateY.toFloat(), tm)
-            val total = logoSize + 12 + tb.measureText(brand)
-            val x0 = (w - total) / 2f
-            c.drawBitmap(lg, x0, logoTop.toFloat(), null)
-            c.drawText(brand, x0 + logoSize + 12f, textBase, tb)
-        } else {
+            val total = logoSize + 10 + tb.measureText(brand) + 24 + tm.measureText(ts)
+            var x = (w - total) / 2f
+            c.drawBitmap(lg, x, logoTop, null)
+            x += logoSize + 10
+            c.drawText(brand, x, footBase.toFloat(), tb)
+            x += tb.measureText(brand) + 24
             tm.textAlign = Paint.Align.LEFT
-            c.drawText(ts, pad.toFloat(), dateY.toFloat(), tm)
-            c.drawBitmap(lg, pad.toFloat(), logoTop.toFloat(), null)
-            c.drawText(brand, pad + logoSize + 12f, textBase, tb)
+            c.drawText(ts, x, footBase.toFloat(), tm)
+        } else {
+            c.drawBitmap(lg, pad.toFloat(), logoTop, null)
+            c.drawText(brand, pad + logoSize + 10f, footBase.toFloat(), tb)
+            tm.textAlign = Paint.Align.RIGHT
+            c.drawText(ts, (w - pad).toFloat(), footBase.toFloat(), tm)
         }
         return bmp
     }

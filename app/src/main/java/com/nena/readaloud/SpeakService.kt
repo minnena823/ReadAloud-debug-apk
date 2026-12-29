@@ -148,6 +148,13 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                 override fun onSkipToPrevious() {
                     handler.post { stepSent(-1) }
                 }
+
+                override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                    if (action == A_FAV) handler.post {
+                        toggleFavorite()
+                        refreshUi()
+                    }
+                }
             })
             ms.isActive = true
             session = ms
@@ -222,20 +229,42 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private var artBook: String? = null
+    private var art: android.graphics.Bitmap? = null
+
+    private fun albumArt(): android.graphics.Bitmap? {
+        val b = book
+        val key = b?.id ?: ""
+        if (artBook != key || art == null) {
+            art = try {
+                (if (b != null) Covers.load(b) else null) ?: ShareCard.logo(this, 256)
+            } catch (e: Throwable) {
+                null
+            }
+            artBook = key
+        }
+        return art
+    }
+
     private fun updateSession() {
         val ms = session ?: return
         try {
             val b = book
-            ms.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, b?.title ?: "朗读")
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, b?.author ?: "")
-                    .build()
-            )
+            val md = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, b?.title ?: "朗读")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, b?.author ?: "")
+            albumArt()?.let { md.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+            ms.setMetadata(md.build())
             val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+            val fav = b?.favorite == true
             ms.setPlaybackState(
                 PlaybackState.Builder().setActions(actions)
+                    .addCustomAction(
+                        PlaybackState.CustomAction.Builder(
+                            A_FAV, if (fav) "已收藏" else "收藏", if (fav) R.drawable.ic_heart_fill else R.drawable.ic_heart
+                        ).build()
+                    )
                     .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
                     .build()
             )
@@ -261,8 +290,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         updateSession()
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH) else Notification.Builder(this)
         val fav = book?.favorite == true
-        b.setSmallIcon(android.R.drawable.ic_media_play)
+        b.setSmallIcon(R.drawable.ic_stat_logo)
+            .setColor(0xFF1F7A6D.toInt())
             .setContentTitle(book?.title ?: "朗读")
+            .setContentText(book?.author ?: "")
             .setContentIntent(open)
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
@@ -276,7 +307,8 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                 )
             )
             .addAction(action(android.R.drawable.ic_media_next, "快进", A_NEXT, 3))
-            .addAction(action(if (fav) R.drawable.ic_star_fill else R.drawable.ic_star, if (fav) "已收藏" else "收藏", A_FAV, 4))
+            .addAction(action(if (fav) R.drawable.ic_heart_fill else R.drawable.ic_heart, if (fav) "已收藏" else "收藏", A_FAV, 4))
+        albumArt()?.let { b.setLargeIcon(it) }
         val style = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
         session?.let { style.setMediaSession(it.sessionToken) }
         b.setStyle(style)

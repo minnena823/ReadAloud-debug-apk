@@ -54,7 +54,7 @@ class MainActivity : AppCompatActivity() {
         val check: ImageView = v.findViewById(R.id.check)
     }
 
-    private val ARM_MS = 700L
+    private val ARM_MS = 600L
     private val THOUGHT_BG = 0x66B39DDB
 
     private var tab = 0
