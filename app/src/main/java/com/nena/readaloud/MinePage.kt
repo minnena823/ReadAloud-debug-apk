@@ -101,18 +101,20 @@ class MinePage(
             onChanged()
         })
         c2.addView(switchRow("悬浮窗", Prefs.overlay) { onToggleOverlay() })
-        c2.addView(row("阅读设置", "›") { SettingsUi.show(act, { onChanged() }, null) })
-        c2.addView(row("朗读设置", "›") { SettingsUi.listen(act) })
-        c2.addView(row("语音库(离线音源)", "›") { act.startActivity(Intent(act, VoiceActivity::class.java)) })
+        c2.addView(row("设置", "›") { SettingsHub.show(act) { onChanged() } })
+        c2.addView(row("语音库", "›") { act.startActivity(Intent(act, VoiceActivity::class.java)) })
         c2.addView(row("书架视图", if (Prefs.view == 0) "网格" else "列表") {
             Prefs.view = 1 - Prefs.view
             onChanged()
         })
         c2.addView(row("阅读统计", "›") { ReadingStatsDialog(act).show() })
-        c2.addView(row("关于", "书叶集 Vleaf") {
-            AlertDialog.Builder(act).setTitle("书叶集 Vleaf")
-                .setMessage("导入 epub / txt,按句朗读,离线语音库。\n版本 1.9")
-                .setPositiveButton("好", null).show()
+        val ver = try {
+            act.packageManager.getPackageInfo(act.packageName, 0).versionName ?: "1.9"
+        } catch (e: Exception) {
+            "1.9"
+        }
+        c2.addView(row("关于", "版本 $ver") {
+            AlertDialog.Builder(act).setTitle("关于").setMessage("版本 $ver").setPositiveButton("好", null).show()
         })
         box.addView(c2)
     }

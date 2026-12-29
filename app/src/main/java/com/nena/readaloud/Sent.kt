@@ -1,6 +1,10 @@
 package com.nena.readaloud
 
 object Sent {
+    @Volatile
+    @JvmField
+    var minLen = 5
+
     private const val STRONG = "。！？!?…‼⁇."
     private const val WEAK = "，,、；;：:"
     private const val CLOSE = "」』”’）)】》〉\"'"
@@ -58,7 +62,7 @@ object Sent {
             val p = pieces[i]
             val last = lastMeaningful(s.substring(p[0], p[1]))
             val strong = STRONG.indexOf(last) >= 0
-            if (!strong && weight(s, p[0], p[1]) < 5 && i + 1 < pieces.size) {
+            if (!strong && weight(s, p[0], p[1]) < minLen && i + 1 < pieces.size) {
                 pieces[i + 1][0] = p[0]
                 pieces.removeAt(i)
                 continue

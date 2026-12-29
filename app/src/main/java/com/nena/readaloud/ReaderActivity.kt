@@ -303,13 +303,14 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         lp.leftMargin = loc[0]
         lp.topMargin = loc[1]
         root.addView(iv, lp)
-        val shadow = 0f
         scroll.translationX = dir * w * 1f
-        val dur = 280L
-        val ip = android.view.animation.DecelerateInterpolator(1.6f)
-        scroll.animate().translationX(shadow).setDuration(dur).setInterpolator(ip).start()
-        iv.animate().translationX(-dir * w * 0.35f).alpha(0.2f).setDuration(dur).setInterpolator(ip)
+        val dur = 260L
+        val ip = android.view.animation.DecelerateInterpolator(1.4f)
+        scroll.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
+            .withEndAction { scroll.translationX = 0f }.start()
+        iv.animate().translationX(-dir * w * 1f).setDuration(dur).setInterpolator(ip)
             .withEndAction { root.removeView(iv) }.start()
+        iv.postDelayed({ if (iv.parent != null) root.removeView(iv) }, dur + 120)
     }
 
     private fun scrollToDisp(d: Int, margin: Int) {
@@ -603,7 +604,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         findViewById<View>(R.id.bSettings).setOnClickListener { openSettings() }
         findViewById<View>(R.id.bPrevS).setOnClickListener { svc?.stepSent(-1) }
         findViewById<View>(R.id.bNextS).setOnClickListener { svc?.stepSent(1) }
-        findViewById<View>(R.id.tvVoice).setOnClickListener { SettingsUi.listen(this) }
+        findViewById<View>(R.id.tvVoice).setOnClickListener { SettingsHub.voiceMenu(this) }
         bPlay.setOnClickListener {
             started = true
             clearSearch()

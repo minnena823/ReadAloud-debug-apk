@@ -175,30 +175,40 @@ class VoiceActivity : AppCompatActivity() {
         sysLinks.setPadding(dp(30), 0, 0, dp(4))
         val l1 = link("手机系统语音设置") { openSystemTts() }
         l1.setPadding(0, dp(6), dp(18), dp(6))
-        val l2 = link("Google 语音服务") { openGoogleTts() }
-        l2.setPadding(0, dp(6), 0, dp(6))
         sysLinks.addView(l1)
-        sysLinks.addView(l2)
+        if (!googleTtsInstalled()) {
+            val l2 = link("下载 Google 语音服务") { googleDownloadDialog() }
+            l2.setPadding(0, dp(6), 0, dp(6))
+            sysLinks.addView(l2)
+        }
         box.addView(sysLinks)
+        val selList = LinearLayout(this)
+        selList.orientation = LinearLayout.VERTICAL
+        box.addView(selList)
         var any = false
         for (m in Voices.list) {
             if (k !in m.langs || !Voices.installed(this, m)) continue
             any = true
+            val grp = LinearLayout(this)
+            grp.orientation = LinearLayout.VERTICAL
+            grp.tag = m.id
             val sps = m.speakers.filter { it.lang == k }
             if (sps.isEmpty()) {
                 val sid = Voices.defaultSid(m, k)
-                box.addView(
+                grp.addView(
                     voiceRow(m.name, if (m.type == "online") "在线音库" else "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }
                 )
             } else {
                 for (sp in sps) {
-                    box.addView(
+                    grp.addView(
                         voiceRow(sp.name, m.name, Prefs.voice(k) == m.id && Prefs.sid(k) == sp.sid, { preview(m, k, sp.sid) }) {
                             apply(k, m, sp.sid)
                         }
                     )
                 }
             }
+            selList.addView(grp)
+            attachDrag(grp, selList)
         }
         if (!any) {
             val h = tv("还没有下载" + langNames[k] + "的离线音库。下载后,里面的声音会自动出现在上面,点一下即可使用。", 13f, Pal.sub)
@@ -269,6 +279,70 @@ class VoiceActivity : AppCompatActivity() {
         row.addView(link("HuggingFace 地址(日语)") { hfDialog() })
         row.addView(link("原生库诊断") { showNativeReport() })
         box.addView(row)
+    }
+
+    private fun attachDrag(grp: LinearLayout, list: LinearLayout) {
+        for (i in 0 until grp.childCount) {
+            grp.getChildAt(i).setOnLongClickListener {
+                grp.alpha = 0.4f
+                grp.startDragAndDrop(null, View.DragShadowBuilder(grp), grp, 0)
+                true
+            }
+        }
+        grp.setOnDragListener { v, ev ->
+            val dragged = ev.localState as? View
+            when (ev.action) {
+                android.view.DragEvent.ACTION_DRAG_STARTED -> dragged != null
+                android.view.DragEvent.ACTION_DRAG_ENTERED, android.view.DragEvent.ACTION_DRAG_LOCATION -> {
+                    if (dragged != null && dragged !== v && dragged.parent === list) {
+                        val from = list.indexOfChild(dragged)
+                        val to = list.indexOfChild(v)
+                        if (from >= 0 && to >= 0 && from != to) {
+                            list.removeViewAt(from)
+                            list.addView(dragged, to)
+                        }
+                    }
+                    true
+                }
+                android.view.DragEvent.ACTION_DROP -> true
+                android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                    if (v === dragged) {
+                        v.alpha = 1f
+                        val ids = ArrayList<String>()
+                        for (i in 0 until list.childCount) (list.getChildAt(i).tag as? String)?.let { ids.add(it) }
+                        Voices.setOrder(this, ids)
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun googleTtsInstalled(): Boolean = try {
+        packageManager.getPackageInfo("com.google.android.tts", 0)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun googleDownloadDialog() {
+        AlertDialog.Builder(this).setTitle("下载 Google 语音服务")
+            .setItems(arrayOf("在 Google Play 中打开", "用浏览器搜索 APK 下载(APKMirror)")) { _, w ->
+                try {
+                    if (w == 0) {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.tts")))
+                        } catch (e: Exception) {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.tts")))
+                        }
+                    } else {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=google+text-to-speech")))
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "无法打开,请手动搜索「Speech Services by Google」", Toast.LENGTH_LONG).show()
+                }
+            }.setNegativeButton("取消", null).show()
     }
 
     private fun mirrorDialog() {

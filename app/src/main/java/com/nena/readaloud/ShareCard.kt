@@ -91,18 +91,18 @@ object ShareCard {
         t2.textSize = 32f
         val authorText = if (author.isNotBlank()) TextUtils.ellipsize(author, t2, textW.toFloat(), TextUtils.TruncateAt.END).toString() else ""
 
-        val top0 = outer + (if (style == 1) 170 else 230) + 120
-        val bodyH = layout.height + 80 + 40 + titleLayout.height + 46 + (if (authorText.isNotEmpty()) 20 else -30)
-        val footH = 90
-        val h0 = top0 + bodyH + 120 + footH + 130 + outer
-        val minH = (w * 1.36f).toInt()
+        val top0 = outer + (if (style == 1) 170 else 230) + 50
+        val bodyH = layout.height + 64 + 36 + titleLayout.height + 42 + (if (authorText.isNotEmpty()) 20 else -30)
+        val footH = 60
+        val h0 = top0 + bodyH + 80 + footH + 90 + outer
+        val minH = (w * 1.25f).toInt()
         val extra = maxOf(0, minH - h0) / 2
         val top = top0 + extra
-        val ruleY = top + layout.height + 80
-        val titleTop = ruleY + 40
-        val authorBase = titleTop + titleLayout.height + 46
+        val ruleY = top + layout.height + 64
+        val titleTop = ruleY + 36
+        val authorBase = titleTop + titleLayout.height + 42
         val h = h0 + 2 * extra
-        val footBase = h - outer - 130
+        val footBase = h - outer - 90
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -235,19 +235,23 @@ object ShareCard {
         preview.scaleType = ImageView.ScaleType.FIT_CENTER
         val sv = ScrollView(act)
         sv.addView(preview, LinearLayout.LayoutParams(-1, -2))
-        col.addView(sv, LinearLayout.LayoutParams(-1, (act.resources.displayMetrics.heightPixels * 0.42f).toInt()))
+        val maxH = (act.resources.displayMetrics.heightPixels * 0.56f).toInt()
+        val availW = act.resources.displayMetrics.widthPixels - act.dp(96)
+        col.addView(sv, LinearLayout.LayoutParams(-1, maxH))
         var cur: Bitmap? = null
         fun redraw() {
             val b = render(act, quote, title, author, style, scheme, time)
             cur = b
             preview.setImageBitmap(b)
+            val scaled = (b.height.toFloat() * availW / b.width).toInt()
+            val lp = sv.layoutParams
+            lp.height = minOf(scaled, maxH)
+            sv.layoutParams = lp
         }
-        fun chipRow(names: List<String>, selected: () -> Int, pick: (Int) -> Unit): HorizontalScrollView {
-            val hs = HorizontalScrollView(act)
-            hs.isHorizontalScrollBarEnabled = false
-            hs.setPadding(0, act.dp(10), 0, 0)
+        fun chipRow(names: List<String>, selected: () -> Int, pick: (Int) -> Unit): LinearLayout {
             val row = LinearLayout(act)
             row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, act.dp(10), 0, 0)
             val views = ArrayList<TextView>()
             fun paint() {
                 for ((i, v) in views.withIndex()) {
@@ -262,28 +266,25 @@ object ShareCard {
                 v.textSize = 13f
                 v.setSingleLine(true)
                 v.gravity = Gravity.CENTER
-                v.minWidth = act.dp(48)
-                v.setPadding(act.dp(13), act.dp(5), act.dp(13), act.dp(5))
+                v.setPadding(act.dp(4), act.dp(6), act.dp(4), act.dp(6))
                 v.setOnClickListener {
                     pick(i)
                     paint()
                     redraw()
                 }
-                val lp = LinearLayout.LayoutParams(-2, -2)
-                lp.rightMargin = act.dp(8)
+                val lp = LinearLayout.LayoutParams(0, -2, 1f)
+                lp.leftMargin = act.dp(4)
+                lp.rightMargin = act.dp(4)
                 row.addView(v, lp)
                 views.add(v)
             }
             paint()
-            hs.addView(row)
-            return hs
+            return row
         }
-        fun colorRow(): HorizontalScrollView {
-            val hs = HorizontalScrollView(act)
-            hs.isHorizontalScrollBarEnabled = false
-            hs.setPadding(act.dp(2), act.dp(14), 0, act.dp(4))
+        fun colorRow(): LinearLayout {
             val row = LinearLayout(act)
             row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, act.dp(14), 0, act.dp(4))
             val dots = ArrayList<View>()
             fun paint() {
                 for ((i, v) in dots.withIndex()) {
@@ -296,20 +297,20 @@ object ShareCard {
                 }
             }
             for (i in schemes.indices) {
+                val cell = LinearLayout(act)
+                cell.gravity = Gravity.CENTER
                 val v = View(act)
                 v.setOnClickListener {
                     scheme = i
                     paint()
                     redraw()
                 }
-                val lp = LinearLayout.LayoutParams(act.dp(34), act.dp(34))
-                lp.rightMargin = act.dp(14)
-                row.addView(v, lp)
+                cell.addView(v, LinearLayout.LayoutParams(act.dp(28), act.dp(28)))
+                row.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
                 dots.add(v)
             }
             paint()
-            hs.addView(row)
-            return hs
+            return row
         }
         col.addView(chipRow(styleNames, { style }, { style = it }))
         col.addView(colorRow())

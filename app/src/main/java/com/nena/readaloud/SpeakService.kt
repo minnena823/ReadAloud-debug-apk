@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
 class SpeakService : Service(), TextToSpeech.OnInitListener {
 
     companion object {
-        const val CH = "speak"
+        const val CH = "speak2"
         const val NID = 11
         const val A_START = "start"
         const val A_TOGGLE = "toggle"
@@ -89,6 +89,8 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     private var sherpa: TtsVoice? = null
     private var useSherpa = false
     private var loadingVoice = false
+    private var piperMode = false
+    private var screenRx: android.content.BroadcastReceiver? = null
     private var session: MediaSession? = null
     var plIds: List<String> = emptyList()
         private set
@@ -128,7 +130,22 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         Voices.appCtx = applicationContext
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel(CH, "朗读", NotificationManager.IMPORTANCE_LOW)
+            ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            ch.setShowBadge(false)
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+        }
+        try {
+            registerReceiver(object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: android.content.Context?, i: Intent?) {
+                    if (playing && getSharedPreferences("settings_hub", MODE_PRIVATE).getBoolean("lock_mode", false)) {
+                        try {
+                            startActivity(Intent(this@SpeakService, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                        } catch (e: Throwable) {
+                        }
+                    }
+                }
+            }.also { screenRx = it }, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
+        } catch (e: Throwable) {
         }
         wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "readaloud:tts")
         try {
@@ -261,7 +278,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             val fav = b?.favorite == true
             ms.setPlaybackState(
                 PlaybackState.Builder().setActions(actions)
-                    .addCustomAction(PlaybackState.CustomAction.Builder("open", "打开", R.drawable.ic_stat_logo).build())
+                    .addCustomAction(PlaybackState.CustomAction.Builder("open", "打开", R.drawable.ic_open_circle).build())
                     .addCustomAction(
                         PlaybackState.CustomAction.Builder(
                             A_FAV, if (fav) "已收藏" else "收藏", if (fav) R.drawable.ic_heart_fill else R.drawable.ic_heart
@@ -452,8 +469,12 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                 return
             }
             useSherpa = true
-            engineName = "离线音库:" + m.name
+            engineName = (if (m.type == "online") "在线音库:" else "离线音库:") + m.name
+            piperMode = Voices.isPiper(m)
+            Sent.minLen = if (piperMode) 9 else 5
         } else {
+            piperMode = false
+            Sent.minLen = 5
             if (!ttsReady) {
                 pendingPlay = true
                 return
@@ -694,6 +715,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         val key = langKey()
         val sid = Prefs.sid(key)
         val speed = Prefs.rate
+        val pm = piperMode
         val q = LinkedBlockingQueue<Item>(2)
         val ch0 = chapter
         val p0 = para
@@ -729,10 +751,15 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     val st = Sent.text(txt, rs[s]).trim()
                     if (Sent.speakable(st)) {
                         val r = voice.generate(st, sid, speed)
-                        val ms = (Sent.pauseMs(st, s == rs.size - 1) * Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)).toInt()
-                        val pad = (r.second.toLong() * ms / 1000L).toInt().coerceAtLeast(0)
-                        val pcm = if (pad > 0) r.first.copyOf(r.first.size + pad) else r.first
-                        put(Item(curCh, p, s, st.count { !it.isWhitespace() }, pcm, r.second, false))
+                        val sr = r.second
+                        val audio = if (pm) Voices.polish(r.first, sr) else r.first
+                        val lead = if (pm) sr * 60 / 1000 else 0
+                        val mul = if (pm) 1.5f else 1f
+                        val ms = (Sent.pauseMs(st, s == rs.size - 1) * mul * Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)).toInt()
+                        val pad = (sr.toLong() * ms / 1000L).toInt().coerceAtLeast(0)
+                        val pcm = FloatArray(lead + audio.size + pad)
+                        System.arraycopy(audio, 0, pcm, lead, audio.size)
+                        put(Item(curCh, p, s, st.count { !it.isWhitespace() }, pcm, sr, false))
                     }
                     s++
                 }
@@ -969,6 +996,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        try {
+            screenRx?.let { unregisterReceiver(it) }
+        } catch (e: Throwable) {
+        }
         instance = null
         flushListen()
         gen++

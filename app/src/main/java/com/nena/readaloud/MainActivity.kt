@@ -134,6 +134,7 @@ class MainActivity : AppCompatActivity() {
     private var lastCy = 0f
     private var lastMiniId: String? = null
     private var dragView: View? = null
+    private var dragFolder: Folder? = null
 
     private fun shrinkDrag(on: Boolean) {
         val v = dragView ?: return
@@ -365,7 +366,7 @@ class MainActivity : AppCompatActivity() {
     private val touch = ItemTouchHelper(object : ItemTouchHelper.Callback() {
         override fun getMovementFlags(rv: RecyclerView, vh: RecyclerView.ViewHolder): Int {
             val pos = vh.bindingAdapterPosition
-            val ok = tab == 0 && !editMode && !searching() && pos in rows.indices && rows[pos] is Row.B
+            val ok = tab == 0 && !editMode && !searching() && pos in rows.indices && (rows[pos] is Row.B || rows[pos] is Row.F)
             val dirs = if (gridMode()) {
                 ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT
             } else {
@@ -377,10 +378,17 @@ class MainActivity : AppCompatActivity() {
         override fun getMoveThreshold(vh: RecyclerView.ViewHolder): Float = 0.7f
 
         override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
-            if (Prefs.sort != 0 || armed) return false
             val from = vh.bindingAdapterPosition
             val to = target.bindingAdapterPosition
             if (from !in rows.indices || to !in rows.indices) return false
+            if (dragFolder != null) {
+                if (rows[from] !is Row.F || rows[to] !is Row.F) return false
+                val it0 = rows.removeAt(from)
+                rows.add(to, it0)
+                adapter.notifyItemMoved(from, to)
+                return true
+            }
+            if (Prefs.sort != 0 || armed) return false
             if (rows[from] !is Row.B || rows[to] !is Row.B) return false
             val item = rows.removeAt(from)
             rows.add(to, item)
@@ -399,6 +407,7 @@ class MainActivity : AppCompatActivity() {
                 dragView = vh.itemView
                 clearHover()
                 dragBook = (rows.getOrNull(vh.bindingAdapterPosition) as? Row.B)?.book
+                dragFolder = (rows.getOrNull(vh.bindingAdapterPosition) as? Row.F)?.folder
                 lastCx = vh.itemView.left + vh.itemView.width / 2f
                 lastCy = vh.itemView.top + vh.itemView.height / 2f
             }
@@ -411,6 +420,7 @@ class MainActivity : AppCompatActivity() {
             super.onChildDraw(c, rv, vh, dX, dY, actionState, isCurrentlyActive)
             if (actionState != ItemTouchHelper.ACTION_STATE_DRAG || !isCurrentlyActive) return
             if (Math.abs(dX) > dp(10) || Math.abs(dY) > dp(10)) dragMoved = true
+            if (dragFolder != null) return
             val cx = vh.itemView.left + dX + vh.itemView.width / 2f
             val cy = vh.itemView.top + dY + vh.itemView.height / 2f
             lastCx = cx
@@ -458,6 +468,21 @@ class MainActivity : AppCompatActivity() {
             val cx = lastCx
             val cy = lastCy
             val b = dragBook
+            val df = dragFolder
+            dragFolder = null
+            if (df != null) {
+                clearHover()
+                rv.post {
+                    val order = rows.filterIsInstance<Row.F>().map { it.folder }
+                    if (order.size == Store.folders.size) {
+                        Store.folders.clear()
+                        Store.folders.addAll(order)
+                        Store.save()
+                    }
+                    rebuild()
+                }
+                return
+            }
             clearHover()
             vh.itemView.scaleX = 1f
             vh.itemView.scaleY = 1f

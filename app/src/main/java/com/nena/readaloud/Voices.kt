@@ -235,8 +235,62 @@ object Voices {
     )
 
     // 所有 Kokoro 音库排在最下面,其余保持原有相对顺序(sortedBy 是稳定排序)
-    private val baseList: List<VoiceModel> = all.sortedBy { if (it.type == "kokoro") 1 else 0 }
-    val list: List<VoiceModel> get() = baseList + onlineModels()
+    private val baseList: List<VoiceModel> = all.sortedBy {
+        when {
+            it.id == "sherpa-onnx-vits-zh-ll" || it.id == "vits-zh-hf-fanchen-wnj" -> -1
+            it.type == "kokoro" -> 1
+            else -> 0
+        }
+    }
+
+    private fun orderIds(): List<String> =
+        (appCtx?.getSharedPreferences("voices", Context.MODE_PRIVATE)?.getString("order", "") ?: "").split(",").filter { it.isNotEmpty() }
+
+    fun setOrder(ctx: Context, shown: List<String>) {
+        val rest = list.map { it.id }.filter { it !in shown }
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putString("order", (shown + rest).joinToString(",")).apply()
+    }
+
+    val list: List<VoiceModel>
+        get() {
+            val base = baseList + onlineModels()
+            val o = orderIds()
+            if (o.isEmpty()) return base
+            return base.withIndex().sortedBy { (i, m) ->
+                val k = o.indexOf(m.id)
+                if (k >= 0) k else 1000 + i
+            }.map { it.value }
+        }
+
+    fun isPiper(m: VoiceModel?): Boolean = m != null && (m.type == "piperplus" || m.id.startsWith("vits-piper"))
+
+    fun polish(x: FloatArray, sr: Int): FloatArray {
+        if (x.size < sr / 10) return x
+        val thr = 0.01f
+        var a = 0
+        var b = x.size
+        while (a < b && Math.abs(x[a]) < thr) a++
+        while (b > a && Math.abs(x[b - 1]) < thr) b--
+        a = maxOf(0, a - sr / 100)
+        b = minOf(x.size, b + sr / 50)
+        if (b - a < sr / 10) return x
+        val y = x.copyOfRange(a, b)
+        val fi = minOf(sr * 30 / 1000, y.size / 4)
+        val fo = minOf(sr * 60 / 1000, y.size / 3)
+        for (i in 0 until fi) y[i] *= (0.5f - 0.5f * Math.cos(Math.PI * i / fi).toFloat())
+        for (i in 0 until fo) y[y.size - 1 - i] *= (0.5f - 0.5f * Math.cos(Math.PI * i / fo).toFloat())
+        var sum = 0.0
+        for (t in y) sum += Math.abs(t)
+        val mean = sum / y.size
+        if (mean > 0.0005) {
+            var g = (0.085 / mean).toFloat().coerceIn(0.8f, 1.5f)
+            var peak = 0f
+            for (t in y) peak = maxOf(peak, Math.abs(t))
+            if (peak * g > 0.97f) g = 0.97f / peak
+            for (i in y.indices) y[i] *= g
+        }
+        return y
+    }
 
     fun pauseScale(): Float {
         val c = appCtx ?: return 1f
