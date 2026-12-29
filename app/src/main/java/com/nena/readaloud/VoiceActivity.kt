@@ -1,13 +1,14 @@
 package com.nena.readaloud
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -128,6 +129,31 @@ class VoiceActivity : AppCompatActivity() {
         return row
     }
 
+    private fun openSystemTts() {
+        val tries = listOf(
+            Intent("com.android.settings.TTS_SETTINGS"),
+            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        for (i in tries) {
+            try {
+                startActivity(i)
+                return
+            } catch (e: Exception) {
+            }
+        }
+        Toast.makeText(this, "无法打开系统设置", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openGoogleTts() {
+        val pkg = "com.google.android.tts"
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+        } catch (e: Exception) {
+            Toast.makeText(this, "无法打开 Google 语音服务页面,请在手机系统设置里搜索「语音服务」", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun render() {
         val k = cur
         window.statusBarColor = Pal.bg
@@ -145,6 +171,16 @@ class VoiceActivity : AppCompatActivity() {
                 render()
             }
         )
+        val sysLinks = LinearLayout(this)
+        sysLinks.orientation = LinearLayout.HORIZONTAL
+        sysLinks.setPadding(dp(30), 0, 0, dp(4))
+        val l1 = link("手机系统语音设置") { openSystemTts() }
+        l1.setPadding(0, dp(6), dp(18), dp(6))
+        val l2 = link("Google 语音服务") { openGoogleTts() }
+        l2.setPadding(0, dp(6), 0, dp(6))
+        sysLinks.addView(l1)
+        sysLinks.addView(l2)
+        box.addView(sysLinks)
         var any = false
         for (m in Voices.list) {
             if (k !in m.langs || !Voices.installed(this, m)) continue
@@ -225,9 +261,8 @@ class VoiceActivity : AppCompatActivity() {
     }
 
     private fun mirrorDialog() {
-        val et = EditText(this)
-        et.setText(Prefs.mirror)
-        AlertDialog.Builder(this).setTitle("下载地址前缀(以 / 结尾,后面会拼上 模型名.tar.bz2)").setView(et)
+        val et = Dialogs.field(this, "", Prefs.mirror)
+        AlertDialog.Builder(this).setTitle("下载地址前缀(以 / 结尾,后面会拼上 模型名.tar.bz2)").setView(Dialogs.wrap(this, et))
             .setPositiveButton("保存") { _, _ ->
                 Prefs.mirror = et.text.toString().trim().ifEmpty { Voices.DEFAULT_MIRROR }
             }
@@ -236,9 +271,8 @@ class VoiceActivity : AppCompatActivity() {
     }
 
     private fun hfDialog() {
-        val et = EditText(this)
-        et.setText(Prefs.hfBase)
-        AlertDialog.Builder(this).setTitle("HuggingFace 地址(以 / 结尾)").setView(et)
+        val et = Dialogs.field(this, "", Prefs.hfBase)
+        AlertDialog.Builder(this).setTitle("HuggingFace 地址(以 / 结尾)").setView(Dialogs.wrap(this, et))
             .setPositiveButton("保存") { _, _ ->
                 Prefs.hfBase = et.text.toString().trim().ifEmpty { "https://huggingface.co/" }
             }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -14,7 +15,9 @@ import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import android.view.Gravity
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -48,40 +51,60 @@ object ShareCard {
         return Bitmap.createScaledBitmap(src, size, size, true)
     }
 
-    private fun drawBrand(ctx: Context, c: Canvas, cx: Float, baseY: Float, color: Int) {
-        val lg = logo(ctx, 64)
-        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
-        tp.color = color
-        tp.textSize = 40f
-        tp.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        tp.letterSpacing = 0.08f
-        val tw = tp.measureText("书叶集")
-        val total = 64 + 16 + tw
-        val x0 = cx - total / 2f
-        c.drawBitmap(lg, x0, baseY - 50f, null)
-        c.drawText("书叶集", x0 + 80f, baseY, tp)
+    private fun blend(base: Int, over: Int, a: Float): Int {
+        val r = (Color.red(base) * (1 - a) + Color.red(over) * a).toInt()
+        val g = (Color.green(base) * (1 - a) + Color.green(over) * a).toInt()
+        val b = (Color.blue(base) * (1 - a) + Color.blue(over) * a).toInt()
+        return Color.rgb(r, g, b)
     }
+
+    private fun brandFace(): Typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
 
     fun render(ctx: Context, quote0: String, title: String, author: String, style: Int, scheme: Int, time: Long): Bitmap {
         val sc = schemes[scheme.coerceIn(0, schemes.size - 1)]
         val w = 1080
         val outer = if (style == 2) 70 else 0
         val pad = if (style == 2) 110 else 100
+        val textW = w - pad * 2
         val quote = if (quote0.length > 700) quote0.take(700) + "…" else quote0
         val centered = style == 1
+        val align = if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tp.color = sc.fg
         tp.textSize = 50f
         tp.typeface = Typeface.DEFAULT
-        val layout = StaticLayout.Builder.obtain(quote, 0, quote.length, tp, w - pad * 2)
-            .setLineSpacing(0f, 1.6f)
-            .setAlignment(if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL).build()
+        val layout = StaticLayout.Builder.obtain(quote, 0, quote.length, tp, textW)
+            .setLineSpacing(0f, 1.6f).setAlignment(align).build()
+
+        val t1 = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        t1.color = sc.fg
+        t1.alpha = 220
+        t1.textSize = 40f
+        t1.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val tt = "\u300A" + title + "\u300B"
+        val titleLayout = StaticLayout.Builder.obtain(tt, 0, tt.length, t1, textW)
+            .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END)
+            .setLineSpacing(0f, 1.25f).setAlignment(align).build()
+
+        val t2 = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        t2.color = sc.sub
+        t2.textSize = 32f
+        val authorText = if (author.isNotBlank()) TextUtils.ellipsize(author, t2, textW.toFloat(), TextUtils.TruncateAt.END).toString() else ""
+
         val top = outer + (if (style == 1) 170 else 230)
-        val h = top + layout.height + 110 + 150 + 260 + outer
+        val ruleY = top + layout.height + 100
+        val titleTop = ruleY + 40
+        val authorBase = titleTop + titleLayout.height + 50
+        val authorBlock = if (authorText.isNotEmpty()) 60 else 0
+        val footTop = titleTop + titleLayout.height + authorBlock + 70
+        val logoSize = 100
+        val h = footTop + 40 + logoSize + 60 + outer
+
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         if (style == 2) {
-            c.drawColor(if (scheme == 5) 0xFF2A2B2F.toInt() else (sc.accent and 0x00FFFFFF) or 0x33000000)
+            c.drawColor(if (scheme == 5) 0xFF2A2B2F.toInt() else blend(Color.WHITE, sc.accent, 0.22f))
             val card = Paint(Paint.ANTI_ALIAS_FLAG)
             card.color = sc.bg
             card.setShadowLayer(24f, 0f, 8f, 0x33000000)
@@ -104,40 +127,50 @@ object ShareCard {
         c.translate(pad.toFloat(), top.toFloat())
         layout.draw(c)
         c.restore()
-        var y = top + layout.height + 110
+
         val line = Paint()
         line.color = (sc.sub and 0x00FFFFFF) or 0x55000000
         if (centered) {
-            c.drawRect(w / 2f - 60f, y.toFloat(), w / 2f + 60f, (y + 3).toFloat(), line)
+            c.drawRect(w / 2f - 60f, ruleY.toFloat(), w / 2f + 60f, (ruleY + 3).toFloat(), line)
         } else {
-            c.drawRect(pad.toFloat(), y.toFloat(), (pad + 120).toFloat(), (y + 3).toFloat(), line)
+            c.drawRect(pad.toFloat(), ruleY.toFloat(), (pad + 120).toFloat(), (ruleY + 3).toFloat(), line)
         }
-        val t1 = TextPaint(Paint.ANTI_ALIAS_FLAG)
-        t1.color = sc.fg
-        t1.alpha = 220
-        t1.textSize = 40f
-        t1.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        val t2 = TextPaint(Paint.ANTI_ALIAS_FLAG)
-        t2.color = sc.sub
-        t2.textSize = 32f
-        y += 72
-        val tt = "\u300A" + title.take(22) + "\u300B"
-        if (centered) {
-            t1.textAlign = Paint.Align.CENTER
-            t2.textAlign = Paint.Align.CENTER
-            c.drawText(tt, w / 2f, y.toFloat(), t1)
-            if (author.isNotBlank()) c.drawText(author.take(24), w / 2f, (y + 52).toFloat(), t2)
-        } else {
-            c.drawText(tt, pad.toFloat(), y.toFloat(), t1)
-            if (author.isNotBlank()) c.drawText(author.take(24), pad.toFloat(), (y + 52).toFloat(), t2)
+        c.save()
+        c.translate(pad.toFloat(), titleTop.toFloat())
+        titleLayout.draw(c)
+        c.restore()
+        if (authorText.isNotEmpty()) {
+            t2.textAlign = if (centered) Paint.Align.CENTER else Paint.Align.LEFT
+            c.drawText(authorText, if (centered) w / 2f else pad.toFloat(), authorBase.toFloat(), t2)
         }
+
         val tm = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tm.color = sc.sub
         tm.textSize = 28f
-        tm.textAlign = Paint.Align.CENTER
         val ts = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.CHINA).format(Date(time))
-        c.drawText(ts, w / 2f, (h - outer - 150).toFloat(), tm)
-        drawBrand(ctx, c, w / 2f, (h - outer - 70).toFloat(), sc.accent)
+        val lg = logo(ctx, logoSize)
+        val tb = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        tb.color = sc.accent
+        tb.textSize = 46f
+        tb.typeface = brandFace()
+        tb.letterSpacing = 0.12f
+        val brand = "书叶集"
+        val dateY = footTop + 28
+        val logoTop = footTop + 50
+        val textBase = logoTop + logoSize / 2f + 16f
+        if (centered) {
+            tm.textAlign = Paint.Align.CENTER
+            c.drawText(ts, w / 2f, dateY.toFloat(), tm)
+            val total = logoSize + 20 + tb.measureText(brand)
+            val x0 = (w - total) / 2f
+            c.drawBitmap(lg, x0, logoTop.toFloat(), null)
+            c.drawText(brand, x0 + logoSize + 20f, textBase, tb)
+        } else {
+            tm.textAlign = Paint.Align.LEFT
+            c.drawText(ts, pad.toFloat(), dateY.toFloat(), tm)
+            c.drawBitmap(lg, pad.toFloat(), logoTop.toFloat(), null)
+            c.drawText(brand, pad + logoSize + 20f, textBase, tb)
+        }
         return bmp
     }
 
@@ -204,10 +237,12 @@ object ShareCard {
             cur = b
             preview.setImageBitmap(b)
         }
-        fun chipRow(names: List<String>, selected: () -> Int, pick: (Int) -> Unit): LinearLayout {
+        fun chipRow(names: List<String>, selected: () -> Int, pick: (Int) -> Unit): HorizontalScrollView {
+            val hs = HorizontalScrollView(act)
+            hs.isHorizontalScrollBarEnabled = false
+            hs.setPadding(0, act.dp(10), 0, 0)
             val row = LinearLayout(act)
             row.gravity = Gravity.CENTER_VERTICAL
-            row.setPadding(0, act.dp(10), 0, 0)
             val views = ArrayList<TextView>()
             fun paint() {
                 for ((i, v) in views.withIndex()) {
@@ -220,6 +255,9 @@ object ShareCard {
                 val v = TextView(act)
                 v.text = n
                 v.textSize = 13f
+                v.setSingleLine(true)
+                v.gravity = Gravity.CENTER
+                v.minWidth = act.dp(48)
                 v.setPadding(act.dp(13), act.dp(5), act.dp(13), act.dp(5))
                 v.setOnClickListener {
                     pick(i)
@@ -232,7 +270,8 @@ object ShareCard {
                 views.add(v)
             }
             paint()
-            return row
+            hs.addView(row)
+            return hs
         }
         col.addView(chipRow(styleNames, { style }, { style = it }))
         col.addView(chipRow(schemes.map { it.name }, { scheme }, { scheme = it }))

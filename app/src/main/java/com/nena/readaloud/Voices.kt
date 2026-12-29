@@ -37,7 +37,11 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         if (handle == 0L) throw IllegalStateException("音库已释放")
         val ls = if (Math.abs(speed - 1f) < 0.01f) 0f else (baseLen / speed).coerceIn(0.5f, 2.5f)
-        Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
+        try {
+            Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
+        } catch (e: Throwable) {
+            throw IllegalStateException(Voices.describe(e))
+        }
     }
 
     override fun release() {
@@ -52,10 +56,20 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
 
 class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoice {
     private val lock = ReentrantLock()
+    private val nSpk: Int = try {
+        tts.numSpeakers()
+    } catch (e: Throwable) {
+        0
+    }
 
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
-        val a = tts.generate(text = text, sid = sid, speed = speed)
-        Pair(a.samples, a.sampleRate)
+        val s = if (nSpk > 0 && (sid < 0 || sid >= nSpk)) 0 else sid
+        try {
+            val a = tts.generate(text = text, sid = s, speed = speed)
+            Pair(a.samples, a.sampleRate)
+        } catch (e: Throwable) {
+            throw IllegalStateException(Voices.describe(e))
+        }
     }
 
     override fun release() {
@@ -319,7 +333,29 @@ object Voices {
         File(target, ".ok").writeText("1")
     }
 
+    fun describe(e: Throwable): String {
+        val sb = StringBuilder(e.javaClass.simpleName)
+        if (!e.message.isNullOrBlank()) sb.append(": ").append(e.message)
+        var c = e.cause
+        var n = 0
+        while (c != null && n < 3) {
+            sb.append(" <- ").append(c.javaClass.simpleName)
+            if (!c.message.isNullOrBlank()) sb.append(": ").append(c.message)
+            c = c.cause
+            n++
+        }
+        return sb.toString()
+    }
+
     fun load(ctx: Context, m: VoiceModel): TtsVoice {
+        try {
+            return loadInner(ctx, m)
+        } catch (e: Throwable) {
+            throw IllegalStateException(describe(e))
+        }
+    }
+
+    private fun loadInner(ctx: Context, m: VoiceModel): TtsVoice {
         val d = dir(ctx, m)
         if (m.type == "piperplus") {
             val cfgFile = File(d, "config.json")

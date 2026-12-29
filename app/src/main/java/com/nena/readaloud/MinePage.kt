@@ -100,7 +100,7 @@ class MinePage(
             Prefs.night = it
             onChanged()
         })
-        c2.addView(switchRow("悬浮窗(桌面小图标)", Prefs.overlay) { onToggleOverlay() })
+        c2.addView(switchRow("悬浮窗", Prefs.overlay) { onToggleOverlay() })
         c2.addView(row("阅读设置", "›") { SettingsUi.show(act, { onChanged() }, null) })
         c2.addView(row("朗读设置", "›") { SettingsUi.listen(act) })
         c2.addView(row("语音库(离线音源)", "›") { act.startActivity(Intent(act, VoiceActivity::class.java)) })
