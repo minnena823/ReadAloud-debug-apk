@@ -325,9 +325,12 @@ class VoiceActivity : AppCompatActivity() {
         }.start()
     }
 
+    private var errDlg: AlertDialog? = null
+
     private fun showError() {
         val text = Voices.lastError(this)
         if (text.isEmpty()) return
+        errDlg?.dismiss()
         val t = TextView(this)
         t.text = text
         t.textSize = 13f
@@ -335,7 +338,7 @@ class VoiceActivity : AppCompatActivity() {
         t.setLineSpacing(0f, 1.2f)
         val sv = ScrollView(this)
         sv.addView(t)
-        AlertDialog.Builder(this).setTitle("音库报错详情").setView(Dialogs.wrap(this, sv))
+        errDlg = AlertDialog.Builder(this).setTitle("音库报错详情").setView(Dialogs.wrap(this, sv))
             .setPositiveButton("复制") { _, _ ->
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("voice_error", text))
@@ -351,11 +354,18 @@ class VoiceActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         Voices.onChange = { if (!isFinishing) render() }
+        Voices.onErrorListener = {
+            if (!isFinishing) {
+                render()
+                showError()
+            }
+        }
         render()
     }
 
     override fun onPause() {
         Voices.onChange = null
+        Voices.onErrorListener = null
         super.onPause()
     }
 

@@ -497,9 +497,12 @@ object Voices {
                         }
                         if (cur.length >= 5) runs.add(cur.toString())
                         val keep = runs.filter {
-                            it.contains(".so") || it.contains("SIG") || it.contains("bort") || it.contains("fault") ||
-                                it.contains("Fatal") || it.contains("what") || it.contains("terminate")
-                        }.distinct().take(40)
+                            it.contains("SIG") || it.contains("bort") || it.contains("fault") || it.contains("Fatal") ||
+                                it.contains("what") || it.contains("terminat") || it.contains("uncaught") ||
+                                it.contains("xception") || it.contains("Ort") || it.contains("sherpa") ||
+                                it.contains("onnx") || it.contains("espeak") || it.contains("piper") ||
+                                (it.contains(".so") && !it.contains("/apex/") && !it.contains("/system/"))
+                        }.distinct().take(60)
                         sb.append(keep.joinToString("\n")).append('\n')
                     } catch (t: Throwable) {
                         sb.append("(读取崩溃堆栈失败:").append(t.message).append(")\n")
@@ -513,6 +516,15 @@ object Voices {
         }
     }
 
+    private fun logTail(): String = try {
+        val p = ProcessBuilder("logcat", "-d", "-t", "1500", "-v", "brief").redirectErrorStream(true).start()
+        val lines = p.inputStream.bufferedReader().readLines()
+        val re = Regex("(?i)sherpa|onnx|\\bort\\b|espeak|abort|fatal|exception|signal|piper|terminat|uncaught")
+        lines.filter { re.containsMatchIn(it) }.takeLast(70).joinToString("\n")
+    } catch (t: Throwable) {
+        "(读取系统日志失败:" + t.message + ")"
+    }
+
     fun recoverFromCrash(ctx: Context) {
         try {
             val f = File(ctx.filesDir, "voice_loading.txt")
@@ -521,14 +533,20 @@ object Voices {
             f.delete()
             val m = find(id) ?: return
             for (k in listOf("zh", "ja", "en")) if (Prefs.voice(k) == id) Prefs.setVoice(k, "")
-            recordError(
-                ctx, "「" + m.name + "」导致应用闪退",
-                "上次加载或朗读该音库时,应用发生了原生库崩溃(没有 Java 报错信息)。已自动把使用它的语言改回系统语音,避免反复闪退。\n" +
-                    "常见原因:原生库冲突(onnxruntime / libc++_shared 版本不一致)。请把这段文字发给开发者。\n" + exitInfo(ctx)
-            )
+            val base = "上次加载或朗读该音库时,应用发生了原生库崩溃(没有 Java 报错信息)。已自动把使用它的语言改回系统语音,避免反复闪退。\n" +
+                "常见原因:原生库冲突或模型与运行库不兼容。请把这段文字发给开发者。\n"
+            val title = "「" + m.name + "」导致应用闪退"
+            recordError(ctx, title, base + "(正在收集详细信息…)")
+            Thread {
+                val extra = exitInfo(ctx) + "\n[应用日志摘录]\n" + logTail()
+                recordError(ctx, title, base + extra)
+            }.start()
         } catch (e: Exception) {
         }
     }
+
+    @Volatile
+    var onErrorListener: (() -> Unit)? = null
 
     private fun errFile(ctx: Context) = File(ctx.filesDir, "voice_error.txt")
 
@@ -553,6 +571,7 @@ object Voices {
             errFile(ctx).writeText(text)
         } catch (e: Exception) {
         }
+        mainH.post { onErrorListener?.invoke() }
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= 26) {

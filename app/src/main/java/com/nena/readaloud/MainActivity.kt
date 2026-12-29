@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
         val check: ImageView = v.findViewById(R.id.check)
     }
 
-    private val ARM_MS = 450L
+    private val ARM_MS = 700L
     private val THOUGHT_BG = 0x66B39DDB
 
     private var tab = 0
@@ -131,12 +131,20 @@ class MainActivity : AppCompatActivity() {
     private var lastCx = 0f
     private var lastCy = 0f
     private var lastMiniId: String? = null
+    private var dragView: View? = null
+
+    private fun shrinkDrag(on: Boolean) {
+        val v = dragView ?: return
+        val s = if (on) 0.62f else 1f
+        v.animate().scaleX(s).scaleY(s).setDuration(160).start()
+    }
 
     private val armRunnable = Runnable {
         if (hoverRow is Row.B && dragMoved) {
             armed = true
             hoverView?.setBackgroundColor(Pal.hl)
             hoverView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            shrinkDrag(true)
         }
     }
 
@@ -294,10 +302,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun clearHover() {
         handler.removeCallbacks(armRunnable)
+        if (armed || hoverRow is Row.F) shrinkDrag(false)
         hoverView?.setBackgroundColor(Pal.bg)
         hoverView = null
         hoverRow = null
         armed = false
+    }
+
+    private fun commitOrder(b: Book) {
+        if (Prefs.sort != 0) {
+            Toast.makeText(this, "当前不是手动顺序,请先在「排序」里选择「手动顺序」", Toast.LENGTH_LONG).show()
+            rebuild()
+            return
+        }
+        val shelf = rows.filterIsInstance<Row.B>().map { it.book }
+        val rest = Store.books.filter { x -> shelf.none { it.id == x.id } }
+        Store.books.clear()
+        Store.books.addAll(shelf)
+        Store.books.addAll(rest)
+        Store.save()
+        rebuild()
     }
 
     private fun reorder(b: Book, cx: Float, cy: Float) {
@@ -348,7 +372,21 @@ class MainActivity : AppCompatActivity() {
             return if (ok) ItemTouchHelper.Callback.makeMovementFlags(dirs, 0) else 0
         }
 
-        override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean = false
+        override fun getMoveThreshold(vh: RecyclerView.ViewHolder): Float = 0.7f
+
+        override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+            if (Prefs.sort != 0 || armed) return false
+            val from = vh.bindingAdapterPosition
+            val to = target.bindingAdapterPosition
+            if (from !in rows.indices || to !in rows.indices) return false
+            if (rows[from] !is Row.B || rows[to] !is Row.B) return false
+            val item = rows.removeAt(from)
+            rows.add(to, item)
+            adapter.notifyItemMoved(from, to)
+            clearHover()
+            return true
+        }
+
         override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {}
         override fun isLongPressDragEnabled(): Boolean = true
 
@@ -356,6 +394,7 @@ class MainActivity : AppCompatActivity() {
             super.onSelectedChanged(vh, actionState)
             if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && vh != null) {
                 dragMoved = false
+                dragView = vh.itemView
                 clearHover()
                 dragBook = (rows.getOrNull(vh.bindingAdapterPosition) as? Row.B)?.book
                 lastCx = vh.itemView.left + vh.itemView.width / 2f
@@ -403,6 +442,7 @@ class MainActivity : AppCompatActivity() {
                 hoverView = found
                 if (frow is Row.F) {
                     found.setBackgroundColor(Pal.hl)
+                    if (dragMoved) shrinkDrag(true)
                 } else {
                     handler.postDelayed(armRunnable, ARM_MS)
                 }
@@ -417,6 +457,9 @@ class MainActivity : AppCompatActivity() {
             val cy = lastCy
             val b = dragBook
             clearHover()
+            vh.itemView.scaleX = 1f
+            vh.itemView.scaleY = 1f
+            dragView = null
             dragBook = null
             if (b == null) return
             when {
@@ -428,7 +471,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 tgt is Row.B && wasArmed && tgt.book.id != b.id -> rv.post { mergeDialog(b, tgt.book) }
                 !dragMoved -> rv.post { enterEdit(b.id) }
-                else -> rv.post { reorder(b, cx, cy) }
+                else -> rv.post { commitOrder(b) }
             }
         }
     })
