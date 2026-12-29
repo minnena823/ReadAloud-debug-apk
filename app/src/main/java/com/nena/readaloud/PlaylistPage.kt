@@ -1,6 +1,9 @@
 package com.nena.readaloud
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -14,6 +17,7 @@ import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -21,6 +25,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.io.File
 import java.text.Collator
 import java.util.Collections
 import java.util.Locale
@@ -45,6 +50,9 @@ class PlaylistPage(private val act: AppCompatActivity) {
     private lateinit var helper: ItemTouchHelper
     private val modeNames = arrayOf("顺序阅读", "乱序阅读", "单本循环")
     private val modeIcons = intArrayOf(R.drawable.ic_toc, R.drawable.ic_shuffle, R.drawable.ic_repeat)
+    private val covers = HashMap<String, Bitmap?>()
+    private var coverTarget: Playlist? = null
+    private var picker: androidx.activity.result.ActivityResultLauncher<String>? = null
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val title: TextView = v.findViewById(R.id.title)
@@ -60,6 +68,60 @@ class PlaylistPage(private val act: AppCompatActivity) {
 
     private fun count(): Int = cur?.items?.size ?: Store.playlists.size
     private fun bookOf(id: String): Book? = Store.books.firstOrNull { it.id == id }
+
+    private fun coverFile(p: Playlist): File = File(Store.coversDir, "pl_" + p.id + ".jpg")
+
+    private fun coverOf(p: Playlist): Bitmap? {
+        if (covers.containsKey(p.id)) return covers[p.id]
+        val f = coverFile(p)
+        val bmp = if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+        covers[p.id] = bmp
+        return bmp
+    }
+
+    private fun saveCover(p: Playlist, uri: Uri) {
+        try {
+            val bytes = act.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            val o = BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+            var sample = 1
+            while (o.outWidth / sample > 900) sample *= 2
+            val o2 = BitmapFactory.Options()
+            o2.inSampleSize = sample
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o2)
+            if (bmp == null) {
+                Toast.makeText(act, "无法读取这张图片", Toast.LENGTH_SHORT).show()
+                return
+            }
+            coverFile(p).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            covers.remove(p.id)
+            adapter.notifyDataSetChanged()
+            Toast.makeText(act, "已设置书单封面", Toast.LENGTH_SHORT).show()
+        } catch (e: Throwable) {
+            Toast.makeText(act, "设置封面失败:" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun clearCover(p: Playlist) {
+        coverFile(p).delete()
+        covers.remove(p.id)
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun coverDialog(p: Playlist) {
+        val has = coverFile(p).exists()
+        val items = if (has) arrayOf("从相册选择图片", "恢复默认(书封面拼图)") else arrayOf("从相册选择图片")
+        AlertDialog.Builder(act).setTitle("书单封面").setItems(items) { _, w ->
+            if (w == 0) {
+                coverTarget = p
+                val l = picker
+                if (l != null) l.launch("image/*") else Toast.makeText(act, "无法打开相册", Toast.LENGTH_SHORT).show()
+            } else {
+                clearCover(p)
+            }
+        }.setNegativeButton("取消", null).show()
+    }
 
     inner class Ad : RecyclerView.Adapter<VH>() {
         override fun getItemCount(): Int = count()
@@ -93,6 +155,14 @@ class PlaylistPage(private val act: AppCompatActivity) {
                 val p = Store.playlists[position]
                 val bs = p.items.mapNotNull { bookOf(it) }.take(4)
                 BookUi.bindMosaic(act, h.card, h.tile, h.cover, h.mosaic, bs, false)
+                val cb = coverOf(p)
+                if (cb != null) {
+                    h.cover.setImageBitmap(cb)
+                    h.cover.scaleType = ImageView.ScaleType.CENTER_CROP
+                    h.cover.visibility = View.VISIBLE
+                    h.mosaic.visibility = View.GONE
+                    h.tile.visibility = View.GONE
+                }
                 BookUi.styleBar(h.star, h.more, false, false)
                 h.more.setColorFilter(Pal.sub)
                 h.title.text = p.name
@@ -190,6 +260,13 @@ class PlaylistPage(private val act: AppCompatActivity) {
         bottom.orientation = LinearLayout.HORIZONTAL
         bottom.visibility = View.GONE
         view.addView(bottom)
+        try {
+            picker = act.activityResultRegistry.register("playlist_cover_" + UUID.randomUUID(), ActivityResultContracts.GetContent()) { uri ->
+                val t = coverTarget
+                if (uri != null && t != null) saveCover(t, uri)
+            }
+        } catch (e: Throwable) {
+        }
         helper = ItemTouchHelper(object : ItemTouchHelper.Callback() {
             override fun getMovementFlags(r: RecyclerView, vh: RecyclerView.ViewHolder): Int {
                 val pl = cur ?: return 0
@@ -424,13 +501,15 @@ class PlaylistPage(private val act: AppCompatActivity) {
         val pm = PopupMenu(act, anchor)
         pm.menu.add(0, 1, 0, "增加文件")
         pm.menu.add(0, 2, 1, "重命名书单")
-        pm.menu.add(0, 3, 2, "更改排序")
-        pm.menu.add(0, 4, 3, if (pl.grid) "更改显示:列表" else "更改显示:网格")
-        pm.menu.add(0, 5, 4, "删除书单")
+        pm.menu.add(0, 6, 2, "设置书单封面")
+        pm.menu.add(0, 3, 3, "更改排序")
+        pm.menu.add(0, 4, 4, if (pl.grid) "更改显示:列表" else "更改显示:网格")
+        pm.menu.add(0, 5, 5, "删除书单")
         pm.setOnMenuItemClickListener { it ->
             when (it.itemId) {
                 1 -> addBooks(pl)
                 2 -> rename(pl)
+                6 -> coverDialog(pl)
                 3 -> sortDialog(pl)
                 4 -> {
                     pl.grid = !pl.grid
@@ -473,6 +552,8 @@ class PlaylistPage(private val act: AppCompatActivity) {
         AlertDialog.Builder(act).setMessage("删除书单「${p.name}」?书不会被删除。")
             .setPositiveButton("删除") { _, _ ->
                 Store.playlists.remove(p)
+                coverFile(p).delete()
+                covers.remove(p.id)
                 Store.save()
                 cur = null
                 refresh()
@@ -480,8 +561,12 @@ class PlaylistPage(private val act: AppCompatActivity) {
     }
 
     private fun listMenu(p: Playlist) {
-        AlertDialog.Builder(act).setTitle(p.name).setItems(arrayOf("重命名", "删除书单")) { _, w ->
-            if (w == 0) rename(p) else deleteList(p)
+        AlertDialog.Builder(act).setTitle(p.name).setItems(arrayOf("重命名", "设置书单封面", "删除书单")) { _, w ->
+            when (w) {
+                0 -> rename(p)
+                1 -> coverDialog(p)
+                else -> deleteList(p)
+            }
         }.show()
     }
 
