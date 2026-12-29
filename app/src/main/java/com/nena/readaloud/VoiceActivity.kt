@@ -232,6 +232,9 @@ class VoiceActivity : AppCompatActivity() {
             val r1 = LinearLayout(this)
             r1.orientation = LinearLayout.HORIZONTAL
             r1.gravity = Gravity.END
+            if (m.type == "piperplus" && inst) {
+                r1.addView(link("语速校正(" + String.format(java.util.Locale.US, "%.1f", Voices.plusScale()) + ")") { plusSpeedDialog() })
+            }
             if (busyHere) {
                 r1.addView(tv("后台进行中,可退出本页", 12f, Pal.sub).also { it.setPadding(0, dp(8), 0, dp(8)) })
             } else if (!inst) {
@@ -300,6 +303,21 @@ class VoiceActivity : AppCompatActivity() {
             return
         }
         render()
+    }
+
+    private fun plusSpeedDialog() {
+        val vals = floatArrayOf(1.0f, 1.2f, 1.4f, 1.6f, 1.8f, 2.0f)
+        val names = arrayOf("1.0(原速)", "1.2(稍慢)", "1.4(较慢)", "1.6(慢)", "1.8(很慢)", "2.0(最慢)")
+        val cur = vals.indexOfFirst { Math.abs(it - Voices.plusScale()) < 0.05f }
+        AlertDialog.Builder(this).setTitle("日语 piper-plus 语速校正(数值越大越慢)")
+            .setSingleChoiceItems(names, cur) { d, w ->
+                Voices.setPlusScale(this, vals[w])
+                d.dismiss()
+                SpeakService.instance?.voiceChanged()
+                Toast.makeText(this, "已设置,下一句起生效", Toast.LENGTH_SHORT).show()
+                render()
+            }
+            .setNegativeButton("关闭", null).show()
     }
 
     private fun showNativeReport() {

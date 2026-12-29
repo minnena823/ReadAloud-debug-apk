@@ -47,7 +47,7 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
 
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         if (handle == 0L) throw IllegalStateException("音库已释放")
-        val ls = if (Math.abs(speed - 1f) < 0.01f) 0f else (baseLen / speed).coerceIn(0.5f, 2.5f)
+        val ls = (baseLen * Voices.plusScale() / speed).coerceIn(0.5f, 2.5f)
         try {
             val r = Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
             if (r.first.isEmpty() || sr <= 0) {
@@ -91,7 +91,7 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
     }
 }
 
-class SherpaVoice(override val id: String, private val tts: OfflineTts, private val info: String = "") : TtsVoice {
+class SherpaVoice(override val id: String, private val tts: OfflineTts, private val info: String = "", private val known: Set<Char>? = null) : TtsVoice {
     private val lock = ReentrantLock()
     private var okOnce = false
     private val nSpk: Int = try {
@@ -102,6 +102,21 @@ class SherpaVoice(override val id: String, private val tts: OfflineTts, private 
 
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         val s = if (nSpk > 0 && (sid < 0 || sid >= nSpk)) 0 else sid
+        var speakable = false
+        for (ch in text) {
+            if (if (known != null) ch in known else ch.isLetterOrDigit()) {
+                speakable = true
+                break
+            }
+        }
+        if (!speakable) {
+            val sr0 = try {
+                tts.sampleRate()
+            } catch (e: Throwable) {
+                22050
+            }
+            return@withLock Pair(FloatArray(maxOf(sr0 / 5, 1)), sr0)
+        }
         val fin = java.util.concurrent.atomic.AtomicBoolean(false)
         val wd = Thread {
             try {
@@ -396,6 +411,15 @@ object Voices {
 
     @Volatile
     var appCtx: Context? = null
+
+    fun plusScale(): Float {
+        val c = appCtx ?: return 1.3f
+        return c.getSharedPreferences("voices", Context.MODE_PRIVATE).getFloat("plus_scale", 1.3f)
+    }
+
+    fun setPlusScale(ctx: Context, v: Float) {
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putFloat("plus_scale", v).apply()
+    }
 
     fun watchdog(id: String, text: String) {
         val c = appCtx ?: return
@@ -722,6 +746,21 @@ object Voices {
         val info = "模型目录:" + (d.list()?.sorted()?.take(30)?.joinToString(",") ?: "(空)") +
             "\nespeak-ng-data:" + (if (espDir.isDirectory) "存在,共 " + (espDir.list()?.size ?: 0) + " 项" else "不存在") +
             ";lexicon:" + (if (lex.isEmpty()) "无" else "有") + ";dict:" + (if (dict.isEmpty()) "无" else "有")
-        return SherpaVoice(m.id, OfflineTts(config = cfg), info)
+        var known: Set<Char>? = null
+        if (m.type == "vits" && lex.isNotEmpty()) {
+            try {
+                val set = HashSet<Char>()
+                for (p in lex.split(",")) {
+                    File(p).forEachLine { line ->
+                        val sp = line.indexOf(' ')
+                        val key = if (sp > 0) line.substring(0, sp) else line
+                        for (c in key) set.add(c)
+                    }
+                }
+                if (set.isNotEmpty()) known = set
+            } catch (e: Throwable) {
+            }
+        }
+        return SherpaVoice(m.id, OfflineTts(config = cfg), info, known)
     }
 }

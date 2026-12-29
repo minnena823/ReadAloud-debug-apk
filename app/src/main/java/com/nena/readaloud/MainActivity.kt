@@ -11,10 +11,12 @@ import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
@@ -1314,11 +1316,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun mergeDialog(a: Book, b: Book) {
-        input("新建文件夹", "新建文件夹") { name ->
-            val f = Folder(UUID.randomUUID().toString(), name.trim().ifEmpty { "新建文件夹" })
-            Store.folders.add(f)
-            Store.moveToFolder(a, f.id)
-            Store.moveToFolder(b, f.id)
+        val f = Folder(UUID.randomUUID().toString(), "新建文件夹")
+        Store.folders.add(f)
+        Store.moveToFolder(a, f.id)
+        Store.moveToFolder(b, f.id)
+        Store.save()
+        rebuild()
+        input("文件夹名称", f.name) { name ->
+            f.name = name.trim().ifEmpty { "新建文件夹" }
             Store.save()
             rebuild()
             openFolderPanel(f)
@@ -1512,25 +1517,93 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun folderMenu(f: Folder) {
-        AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("打开", "重命名", "解散文件夹(书会回到书架)")) { _, w ->
+        AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("重命名", "一键加入书单", "解散文件夹", "删除全部文件")) { _, w ->
             when (w) {
-                0 -> openFolderPanel(f)
-                1 -> input("重命名文件夹", f.name) { n ->
+                0 -> input("重命名文件夹", f.name) { n ->
                     if (n.isNotBlank()) {
                         f.name = n.trim()
                         Store.save()
                         rebuild()
                     }
                 }
-                else -> confirm("解散文件夹「${f.name}」?里面的书不会被删除。") {
+                1 -> addFolderToLists(f)
+                2 -> {
                     for (b in Store.books) if (b.folderId == f.id) Store.moveToFolder(b, null)
                     Store.folders.remove(f)
                     if (openFolder?.id == f.id) closePanel()
                     Store.save()
                     rebuild()
                 }
+                else -> {
+                    val bs = Store.folderBooks(f.id).toList()
+                    confirm("删除文件夹「${f.name}」以及里面的全部 ${bs.size} 本书?文件和书签都会一起删除,无法恢复。") {
+                        for (b in bs) Store.deleteBook(b)
+                        Store.folders.remove(f)
+                        if (openFolder?.id == f.id) closePanel()
+                        Store.save()
+                        rebuild()
+                    }
+                }
             }
         }.show()
+    }
+
+    private fun addFolderToLists(f: Folder) {
+        val books = Store.folderBooks(f.id).toList()
+        if (books.isEmpty()) {
+            Toast.makeText(this, "文件夹是空的", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sel = LinkedHashSet<Playlist>()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val et = Dialogs.field(this, "搜索书单")
+        box.addView(et)
+        val lv = ListView(this)
+        lv.choiceMode = ListView.CHOICE_MODE_MULTIPLE
+        box.addView(lv, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.4f).toInt()))
+        var shown: List<Playlist> = Store.playlists.toList()
+        fun load(q0: String) {
+            val q = q0.trim().lowercase()
+            shown = Store.playlists.filter { q.isEmpty() || it.name.lowercase().contains(q) }
+            lv.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_multiple_choice, shown.map { it.name })
+            for ((i, p) in shown.withIndex()) lv.setItemChecked(i, sel.contains(p))
+        }
+        lv.setOnItemClickListener { _, _, pos, _ ->
+            val p = shown[pos]
+            if (lv.isItemChecked(pos)) sel.add(p) else sel.remove(p)
+        }
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) {
+                load(s?.toString() ?: "")
+            }
+
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        load("")
+        AlertDialog.Builder(this).setTitle("一键加入书单(" + books.size + " 本)").setView(Dialogs.wrap(this, box))
+            .setPositiveButton("加入") { _, _ ->
+                var n = 0
+                for (p in sel) for (b in books) if (!p.items.contains(b.id)) {
+                    p.items.add(b.id)
+                    n++
+                }
+                Store.save()
+                Toast.makeText(this, if (sel.isEmpty()) "没有选择书单" else "已加入 " + sel.size + " 个书单,新增 " + n + " 条", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("新建书单") { _, _ ->
+                input("新建书单", "") { name ->
+                    if (name.isNotBlank()) {
+                        val p = Playlist(UUID.randomUUID().toString(), name.trim())
+                        p.items.addAll(books.map { it.id })
+                        Store.playlists.add(p)
+                        Store.save()
+                        Toast.makeText(this, "已新建「" + p.name + "」并加入 " + books.size + " 本", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("取消", null).show()
     }
 
     private fun showBookInfo(b: Book) {
