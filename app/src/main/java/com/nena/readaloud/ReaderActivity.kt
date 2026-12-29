@@ -464,7 +464,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private fun markDialog(m: Bookmark) {
         if (m.color == THOUGHT_COLOR) {
-            AlertDialog.Builder(this).setTitle("想法").setMessage(m.memo + "\n\n┃ " + m.note)
+            AlertDialog.Builder(this).setTitle("想法").setMessage(Quote.thought(this, m.memo, m.note))
                 .setPositiveButton("修改") { _, _ ->
                     Dialogs.input(this, "想法", m.memo, "写下你的想法…") {
                         if (it.isNotBlank()) {
@@ -979,14 +979,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             }.sortedBy { it.chapter * 100000L + it.para }
 
         fun label(m: Bookmark, tab: Int): CharSequence {
-            if (tab == 1) {
-                val text = m.memo + "\n\n┃ " + m.note
-                val sp = SpannableString(text)
-                val at = m.memo.length + 2
-                sp.setSpan(ForegroundColorSpan(0xFF888888.toInt()), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sp.setSpan(RelativeSizeSpan(0.9f), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                return sp
-            }
+            if (tab == 1) return Quote.thought(this, m.memo, m.note)
             val col = BM.colors[m.color.coerceIn(0, BM.colors.size - 1)]
             val sp = SpannableString("● " + m.note)
             sp.setSpan(ForegroundColorSpan(col), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

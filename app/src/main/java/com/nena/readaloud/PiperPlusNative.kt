@@ -1,8 +1,22 @@
 package com.nena.readaloud
 
 object PiperPlusNative {
+    @JvmField
+    var ortNote: String = ""
+
     init {
-        System.loadLibrary("piper_plus_jni")
+        try {
+            System.loadLibrary("onnxruntime")
+        } catch (e: Throwable) {
+            ortNote = e.javaClass.simpleName + ": " + (e.message ?: "")
+        }
+        try {
+            System.loadLibrary("piper_plus_jni")
+        } catch (e: UnsatisfiedLinkError) {
+            throw UnsatisfiedLinkError(
+                (e.message ?: "") + " | 预先加载 libonnxruntime.so: " + (if (ortNote.isEmpty()) "成功" else "失败 " + ortNote)
+            )
+        }
     }
 
     external fun create(model: String, config: String?, dict: String?): Long

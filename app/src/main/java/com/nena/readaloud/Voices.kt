@@ -537,6 +537,10 @@ object Voices {
     }
 
     private fun loadInner(ctx: Context, m: VoiceModel): TtsVoice {
+        try {
+            System.loadLibrary("onnxruntime")
+        } catch (e: Throwable) {
+        }
         val d = dir(ctx, m)
         if (m.type == "piperplus") {
             val cfgFile = File(d, "config.json")

@@ -58,8 +58,6 @@ object ShareCard {
         return Color.rgb(r, g, b)
     }
 
-    private fun brandFace(): Typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-
     fun render(ctx: Context, quote0: String, title: String, author: String, style: Int, scheme: Int, time: Long): Bitmap {
         val sc = schemes[scheme.coerceIn(0, schemes.size - 1)]
         val w = 1080
@@ -93,13 +91,13 @@ object ShareCard {
         val authorText = if (author.isNotBlank()) TextUtils.ellipsize(author, t2, textW.toFloat(), TextUtils.TruncateAt.END).toString() else ""
 
         val top = outer + (if (style == 1) 170 else 230)
-        val ruleY = top + layout.height + 100
-        val titleTop = ruleY + 40
-        val authorBase = titleTop + titleLayout.height + 50
-        val authorBlock = if (authorText.isNotEmpty()) 60 else 0
-        val footTop = titleTop + titleLayout.height + authorBlock + 70
-        val logoSize = 100
-        val h = footTop + 40 + logoSize + 60 + outer
+        val ruleY = top + layout.height + 90
+        val titleTop = ruleY + 36
+        val authorBase = titleTop + titleLayout.height + 46
+        val contentEnd = authorBase + (if (authorText.isNotEmpty()) 24 else -30)
+        val footH = 200
+        val h = maxOf(contentEnd + 110 + footH + outer, 1500 + outer * 2)
+        val footTop = h - outer - footH
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -144,32 +142,37 @@ object ShareCard {
             c.drawText(authorText, if (centered) w / 2f else pad.toFloat(), authorBase.toFloat(), t2)
         }
 
+        val hair = Paint()
+        hair.color = (sc.sub and 0x00FFFFFF) or 0x33000000
+        c.drawRect(pad.toFloat(), footTop.toFloat(), (w - pad).toFloat(), (footTop + 2).toFloat(), hair)
+
         val tm = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tm.color = sc.sub
-        tm.textSize = 28f
+        tm.textSize = 24f
         val ts = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.CHINA).format(Date(time))
+        val logoSize = 44
         val lg = logo(ctx, logoSize)
         val tb = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tb.color = sc.accent
-        tb.textSize = 46f
-        tb.typeface = brandFace()
-        tb.letterSpacing = 0.12f
+        tb.textSize = 28f
+        tb.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        tb.letterSpacing = 0.06f
         val brand = "书叶集"
-        val dateY = footTop + 28
-        val logoTop = footTop + 50
-        val textBase = logoTop + logoSize / 2f + 16f
+        val dateY = footTop + 62
+        val logoTop = footTop + 92
+        val textBase = logoTop + logoSize / 2f + 10f
         if (centered) {
             tm.textAlign = Paint.Align.CENTER
             c.drawText(ts, w / 2f, dateY.toFloat(), tm)
-            val total = logoSize + 20 + tb.measureText(brand)
+            val total = logoSize + 12 + tb.measureText(brand)
             val x0 = (w - total) / 2f
             c.drawBitmap(lg, x0, logoTop.toFloat(), null)
-            c.drawText(brand, x0 + logoSize + 20f, textBase, tb)
+            c.drawText(brand, x0 + logoSize + 12f, textBase, tb)
         } else {
             tm.textAlign = Paint.Align.LEFT
             c.drawText(ts, pad.toFloat(), dateY.toFloat(), tm)
             c.drawBitmap(lg, pad.toFloat(), logoTop.toFloat(), null)
-            c.drawText(brand, pad + logoSize + 20f, textBase, tb)
+            c.drawText(brand, pad + logoSize + 12f, textBase, tb)
         }
         return bmp
     }
