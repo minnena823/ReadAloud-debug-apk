@@ -108,7 +108,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
         init {
             paint.style = Paint.Style.STROKE
-            paint.color = 0xFF8E8E8E.toInt()
+            paint.color = 0xFFB39DDB.toInt()
+            paint.strokeCap = Paint.Cap.ROUND
         }
 
         override fun draw(c: Canvas) {
@@ -691,7 +692,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private fun chInfo(p: Int): String {
         val c = svc?.content ?: return ""
         val t = c.titles.getOrNull(p) ?: ""
-        return "第" + (p + 1) + "章 / 共" + c.count + "章  " + t
+        return "第" + (p + 1) + "章 / 共" + c.count + "章 " + t
     }
 
     private fun updateSeek() {
