@@ -52,6 +52,9 @@ class MainActivity : AppCompatActivity() {
         val check: ImageView = v.findViewById(R.id.check)
     }
 
+    private val ARM_MS = 450L
+    private val THOUGHT_BG = 0x66B39DDB
+
     private var tab = 0
     private var query = ""
     private var searchField = 0
@@ -130,7 +133,7 @@ class MainActivity : AppCompatActivity() {
     private var lastMiniId: String? = null
 
     private val armRunnable = Runnable {
-        if (hoverRow is Row.B) {
+        if (hoverRow is Row.B && dragMoved) {
             armed = true
             hoverView?.setBackgroundColor(Pal.hl)
             hoverView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -170,7 +173,7 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) scanTree(uri)
     }
 
-    private fun gridMode(): Boolean = Prefs.view == 0 && tab != 2 && tab >= 0
+    private fun gridMode(): Boolean = Prefs.view == 0 && tab != 2 && tab != 3 && tab >= 0
 
     inner class RowAdapter(private val data: List<Row>, private val inPanel: Boolean) : RecyclerView.Adapter<VH>() {
         override fun getItemViewType(position: Int): Int = if (inPanel || gridMode()) 1 else 0
@@ -260,14 +263,21 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 is Row.M -> {
-                    val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
+                    val thought = r.mark.color == THOUGHT_COLOR
                     h.tile.visibility = View.GONE
-                    h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
+                    if (thought) {
+                        h.card.background = Pal.round(THOUGHT_BG, ctx.dp(4).toFloat())
+                        h.title.text = r.mark.memo
+                        h.sub.text = "┃ " + r.mark.note + " · " + (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
+                    } else {
+                        val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
+                        h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
+                        h.title.text = r.mark.note
+                        h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
+                    }
                     h.more.setColorFilter(Pal.sub)
-                    h.title.text = r.mark.note
-                    h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
                     h.more.setOnClickListener {
-                        confirm("删除这个书签?") {
+                        confirm(if (thought) "删除这个想法?" else "删除这个书签?") {
                             Store.bookmarks.removeAll { it.id == r.mark.id }
                             Store.save()
                             rebuild()
@@ -394,7 +404,7 @@ class MainActivity : AppCompatActivity() {
                 if (frow is Row.F) {
                     found.setBackgroundColor(Pal.hl)
                 } else {
-                    handler.postDelayed(armRunnable, 700)
+                    handler.postDelayed(armRunnable, ARM_MS)
                 }
             }
         }
@@ -551,6 +561,13 @@ class MainActivity : AppCompatActivity() {
         return adv?.matches(b) ?: true
     }
 
+    private fun markMatch(m: Bookmark): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return true
+        val t = Store.books.firstOrNull { it.id == m.bookId }?.title ?: ""
+        return m.note.lowercase().contains(q) || m.memo.lowercase().contains(q) || t.lowercase().contains(q)
+    }
+
     private fun updateModeChips() {
         for ((i, c) in modeChips.withIndex()) {
             val on = i == searchField
@@ -660,10 +677,10 @@ class MainActivity : AppCompatActivity() {
         shell.addView(chips)
 
         subTabs = TabLayout(this)
-        subTabs.tabMode = TabLayout.MODE_FIXED
+        subTabs.tabMode = TabLayout.MODE_AUTO
         subTabs.setSelectedTabIndicatorHeight(dp(2))
         subTabs.tabRippleColor = null
-        for (n in listOf("书单", "收藏", "书签", "最近阅读")) subTabs.addTab(subTabs.newTab().setText(n))
+        for (n in listOf("书单", "收藏", "书签", "想法", "最近阅读")) subTabs.addTab(subTabs.newTab().setText(n))
         subTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(t: TabLayout.Tab) {
                 sub = t.position
@@ -988,9 +1005,12 @@ class MainActivity : AppCompatActivity() {
             else -> "我的"
         }
         backBtn.visibility = if (detail) View.VISIBLE else View.GONE
-        searchBtn.visibility = if (page == 0 || (page == 1 && (sub == 1 || sub == 3))) View.VISIBLE else View.GONE
+        searchBtn.visibility = if (page == 0 || (page == 1 && sub >= 1)) View.VISIBLE else View.GONE
         plusBtn.visibility = if (page == 0 || (page == 1 && sub == 0)) View.VISIBLE else View.GONE
         plusBtn.setImageResource(if (detail) R.drawable.ic_more else R.drawable.ic_add)
+        val markSearch = page == 1 && (sub == 2 || sub == 3)
+        modeRow.visibility = if (markSearch) View.GONE else View.VISIBLE
+        searchRow.hint = if (markSearch) "搜索内容或书名" else "输入关键词"
         subTabs.visibility = if (page == 1 && !detail) View.VISIBLE else View.GONE
         markRow.visibility = if (page == 1 && sub == 2) View.VISIBLE else View.GONE
         chips.visibility = if (page == 0 && !editMode) View.VISIBLE else View.GONE
@@ -1170,12 +1190,19 @@ class MainActivity : AppCompatActivity() {
                     markColor = it
                     rebuild()
                 })
-                for (m in Store.bookmarks.filter { it.color != THOUGHT_COLOR && (markColor < 0 || it.color == markColor) }
-                    .sortedByDescending { it.time }) {
+                for (m in Store.bookmarks.filter {
+                    it.color != THOUGHT_COLOR && (markColor < 0 || it.color == markColor) && markMatch(it)
+                }.sortedByDescending { it.time }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }
             }
             3 -> {
+                for (m in Store.bookmarks.filter { it.color == THOUGHT_COLOR && markMatch(it) }
+                    .sortedByDescending { it.time }) {
+                    rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
+                }
+            }
+            4 -> {
                 for (b in Store.books.filter { it.lastRead > 0 && matchSearch(it) }
                     .sortedByDescending { it.lastRead }.take(60)) rows.add(Row.B(b))
             }
@@ -1185,8 +1212,9 @@ class MainActivity : AppCompatActivity() {
         empty.visibility = if (rows.isEmpty() && list.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         empty.text = when (tab) {
             1 -> "还没有收藏\n点书封面下方的星标收藏"
-            2 -> "还没有书签\n阅读时长按选中文字即可添加"
-            3 -> "还没有阅读记录"
+            2 -> if (q.isNotEmpty()) "没有找到相关书签" else "还没有书签\n阅读时长按选中文字即可添加"
+            3 -> if (q.isNotEmpty()) "没有找到相关想法" else "还没有想法\n阅读时长按选中文字,点「想法」即可添加"
+            4 -> "还没有阅读记录"
             else -> if (searching()) "没有找到相关的书" else "这里还没有书\n点右上角「＋」导入文件"
         }
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -1225,7 +1253,7 @@ class MainActivity : AppCompatActivity() {
             closePanel()
             return
         }
-        panelTitle.text = live.name + "  ·  " + countIn(live) + "本"
+        panelTitle.text = live.name + " · " + countIn(live) + "本"
         panelRows.clear()
         for (b in sorted(Store.folderBooks(live.id).sortedByDescending { it.folderAt })) panelRows.add(Row.B(b))
         panelAdapter.notifyDataSetChanged()
@@ -1472,7 +1500,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bookMenu(b: Book) {
-        val items = arrayOf("查看信息", "移动文件夹", "删除")
+        val items = arrayOf("书籍设置", "移动文件夹", "删除")
         AlertDialog.Builder(this).setTitle(b.title).setItems(items) { _, w ->
             when (w) {
                 0 -> showBookInfo(b)
@@ -1570,7 +1598,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "没有找到 epub / txt 文件", Toast.LENGTH_LONG).show()
             return
         }
-        val labels = Array(found.size) { (found[it].name ?: "?") + "  (" + (found[it].length() / 1024) + " KB)" }
+        val labels = Array(found.size) { (found[it].name ?: "?") + " (" + (found[it].length() / 1024) + " KB)" }
         val checked = BooleanArray(found.size) { true }
         val dlg = AlertDialog.Builder(this).setTitle("找到 ${found.size} 个文档")
             .setMultiChoiceItems(labels, checked) { _, i, c -> checked[i] = c }

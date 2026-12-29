@@ -7,6 +7,7 @@ class App : Application() {
         super.onCreate()
         Prefs.init(this)
         Store.init(this)
+        Voices.recoverFromCrash(this)
         Tracker.start(this)
     }
 }

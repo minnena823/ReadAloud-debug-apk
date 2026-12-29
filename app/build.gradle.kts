@@ -9,13 +9,14 @@ plugins {
 android {
     namespace = "com.nena.readaloud"
     compileSdk = 34
+    ndkVersion = "27.3.13750724"
 
     defaultConfig {
         applicationId = "com.nena.readaloud"
         minSdk = 24
         targetSdk = 34
         versionCode = 1
-        versionName = "1.8"
+        versionName = "1.9"
         externalNativeBuild {
             cmake {
                 cppFlags("-std=c++17")

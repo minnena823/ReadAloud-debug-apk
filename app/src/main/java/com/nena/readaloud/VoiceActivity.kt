@@ -8,7 +8,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -24,9 +23,7 @@ class VoiceActivity : AppCompatActivity() {
     private lateinit var titleBar: LinearLayout
     private lateinit var tabs: TabLayout
     private val ui = Handler(Looper.getMainLooper())
-    private val status = HashMap<String, String>()
     private var pendingImport: VoiceModel? = null
-    private var lastTick = 0L
     private val keys = listOf("zh", "ja", "en")
     private var cur = "zh"
 
@@ -80,6 +77,7 @@ class VoiceActivity : AppCompatActivity() {
         root.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         render()
+        if (intent.getBooleanExtra("showError", false)) showError()
     }
 
     private fun tv(t: String, size: Float, color: Int): TextView {
@@ -209,6 +207,9 @@ class VoiceActivity : AppCompatActivity() {
         }
 
         box.addView(section("音库管理"))
+        if (Voices.lastError(this).isNotEmpty()) {
+            box.addView(link("查看上次报错详情") { showError() })
+        }
         for (m in Voices.list) {
             if (k !in m.langs) continue
             val inst = Voices.installed(this, m)
@@ -225,25 +226,28 @@ class VoiceActivity : AppCompatActivity() {
             d.setPadding(0, dp(6), 0, dp(6))
             d.setLineSpacing(0f, 1.15f)
             card.addView(d)
-            val st = status[m.id] ?: (if (inst) "已安装" else "未下载")
+            val busyHere = Voices.busyId == m.id
+            val st = Voices.status[m.id] ?: (if (inst) "已安装" else "未下载")
             card.addView(tv(st, 13f, if (inst) Pal.accent else 0xFFB26A00.toInt()))
             val r1 = LinearLayout(this)
             r1.orientation = LinearLayout.HORIZONTAL
             r1.gravity = Gravity.END
-            if (!inst) {
+            if (busyHere) {
+                r1.addView(tv("后台进行中,可退出本页", 12f, Pal.sub).also { it.setPadding(0, dp(8), 0, dp(8)) })
+            } else if (!inst) {
                 if (m.type != "piperplus") {
                     r1.addView(link("导入本地包") {
                         pendingImport = m
                         pick.launch(arrayOf("*/*"))
                     })
                 }
-                r1.addView(link("下载") { startDownload(m) })
+                r1.addView(link(if (Voices.status[m.id]?.startsWith("失败") == true) "重新下载" else "下载") { startDownload(m) })
             } else {
                 r1.addView(link("删除") {
                     AlertDialog.Builder(this).setMessage("删除「${m.name}」?").setPositiveButton("删除") { _, _ ->
                         Voices.delete(this, m)
                         SpeakService.instance?.voiceChanged()
-                        status.remove(m.id)
+                        Voices.status.remove(m.id)
                         render()
                     }.setNegativeButton("取消", null).show()
                 })
@@ -280,64 +284,55 @@ class VoiceActivity : AppCompatActivity() {
             .setNegativeButton("取消", null).show()
     }
 
-    private fun mb(n: Long): String = String.format(java.util.Locale.US, "%.1fMB", n / 1048576.0)
-
     private fun startDownload(m: VoiceModel) {
-        if (Voices.busyId.isNotEmpty()) {
+        if (!Voices.startDownload(this, m)) {
             Toast.makeText(this, "已有下载或导入在进行中", Toast.LENGTH_SHORT).show()
             return
         }
-        Voices.busyId = m.id
-        status[m.id] = "连接中…"
+        Toast.makeText(this, "已在后台开始下载,可以退出本页或去阅读", Toast.LENGTH_LONG).show()
         render()
-        val app = applicationContext
-        Thread {
-            var err = ""
-            try {
-                Voices.download(app, m) { done, total -> tick(m, done, total) }
-            } catch (e: Throwable) {
-                err = e.message ?: e.javaClass.simpleName
-            }
-            Voices.busyId = ""
-            ui.post {
-                if (err.isEmpty()) status.remove(m.id) else status[m.id] = "失败:$err"
-                if (!isFinishing) render()
-            }
-        }.start()
-    }
-
-    private fun tick(m: VoiceModel, done: Long, total: Long) {
-        val now = System.currentTimeMillis()
-        if (now - lastTick < 700) return
-        lastTick = now
-        val t = if (total > 0) "下载并解压中 " + mb(done) + " / " + mb(total) + "(" + (done * 100 / total) + "%)"
-        else "下载并解压中 " + mb(done)
-        ui.post {
-            status[m.id] = t
-            if (!isFinishing) render()
-        }
     }
 
     private fun importLocal(m: VoiceModel, uri: Uri) {
-        if (Voices.busyId.isNotEmpty()) return
-        Voices.busyId = m.id
-        status[m.id] = "导入中…"
+        if (!Voices.startImport(this, m, uri)) {
+            Toast.makeText(this, "已有下载或导入在进行中", Toast.LENGTH_SHORT).show()
+            return
+        }
         render()
-        val app = applicationContext
-        Thread {
-            var err = ""
-            try {
-                val ins = app.contentResolver.openInputStream(uri) ?: throw IllegalStateException("无法读取文件")
-                ins.use { Voices.extract(app, m, it, -1L) { done, total -> tick(m, done, total) } }
-            } catch (e: Throwable) {
-                err = e.message ?: e.javaClass.simpleName
+    }
+
+    private fun showError() {
+        val text = Voices.lastError(this)
+        if (text.isEmpty()) return
+        val t = TextView(this)
+        t.text = text
+        t.textSize = 13f
+        t.setTextIsSelectable(true)
+        t.setLineSpacing(0f, 1.2f)
+        val sv = ScrollView(this)
+        sv.addView(t)
+        AlertDialog.Builder(this).setTitle("音库报错详情").setView(Dialogs.wrap(this, sv))
+            .setPositiveButton("复制") { _, _ ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("voice_error", text))
+                Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
             }
-            Voices.busyId = ""
-            ui.post {
-                if (err.isEmpty()) status.remove(m.id) else status[m.id] = "失败:$err"
-                if (!isFinishing) render()
+            .setNeutralButton("清除") { _, _ ->
+                Voices.clearError(this)
+                render()
             }
-        }.start()
+            .setNegativeButton("关闭", null).show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Voices.onChange = { if (!isFinishing) render() }
+        render()
+    }
+
+    override fun onPause() {
+        Voices.onChange = null
+        super.onPause()
     }
 
     private fun apply(k: String, m: VoiceModel, sid: Int) {

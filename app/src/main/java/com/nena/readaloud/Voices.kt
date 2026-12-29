@@ -1,6 +1,16 @@
 package com.nena.readaloud
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import java.util.concurrent.ConcurrentHashMap
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
@@ -33,12 +43,18 @@ interface TtsVoice {
 
 class PlusVoice(override val id: String, private var handle: Long, private val sr: Int, private val baseLen: Float) : TtsVoice {
     private val lock = ReentrantLock()
+    private var okOnce = false
 
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         if (handle == 0L) throw IllegalStateException("音库已释放")
         val ls = if (Math.abs(speed - 1f) < 0.01f) 0f else (baseLen / speed).coerceIn(0.5f, 2.5f)
         try {
-            Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
+            val r = Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
+            if (!okOnce) {
+                okOnce = true
+                Voices.clearMarker()
+            }
+            r
         } catch (e: Throwable) {
             throw IllegalStateException(Voices.describe(e))
         }
@@ -56,6 +72,7 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
 
 class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoice {
     private val lock = ReentrantLock()
+    private var okOnce = false
     private val nSpk: Int = try {
         tts.numSpeakers()
     } catch (e: Throwable) {
@@ -66,6 +83,10 @@ class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoi
         val s = if (nSpk > 0 && (sid < 0 || sid >= nSpk)) 0 else sid
         try {
             val a = tts.generate(text = text, sid = s, speed = speed)
+            if (!okOnce) {
+                okOnce = true
+                Voices.clearMarker()
+            }
             Pair(a.samples, a.sampleRate)
         } catch (e: Throwable) {
             throw IllegalStateException(Voices.describe(e))
@@ -348,11 +369,171 @@ object Voices {
     }
 
     fun load(ctx: Context, m: VoiceModel): TtsVoice {
+        val app = ctx.applicationContext
+        markLoading(app, m)
         try {
-            return loadInner(ctx, m)
+            return loadInner(app, m)
         } catch (e: Throwable) {
-            throw IllegalStateException(describe(e))
+            clearMarker()
+            val d = describe(e)
+            recordError(app, "加载「" + m.name + "」失败", d)
+            throw IllegalStateException(d)
         }
+    }
+
+    // ---------- 报错记录 / 闪退检测 ----------
+    @Volatile
+    private var markerFile: File? = null
+
+    private fun markLoading(ctx: Context, m: VoiceModel) {
+        try {
+            val f = File(ctx.filesDir, "voice_loading.txt")
+            f.writeText(m.id)
+            markerFile = f
+        } catch (e: Exception) {
+        }
+    }
+
+    fun clearMarker() {
+        try {
+            markerFile?.delete()
+        } catch (e: Exception) {
+        }
+    }
+
+    fun recoverFromCrash(ctx: Context) {
+        try {
+            val f = File(ctx.filesDir, "voice_loading.txt")
+            if (!f.exists()) return
+            val id = f.readText().trim()
+            f.delete()
+            val m = find(id) ?: return
+            for (k in listOf("zh", "ja", "en")) if (Prefs.voice(k) == id) Prefs.setVoice(k, "")
+            recordError(
+                ctx, "「" + m.name + "」导致应用闪退",
+                "上次加载或朗读该音库时,应用发生了原生库崩溃(没有 Java 报错信息)。已自动把使用它的语言改回系统语音,避免反复闪退。\n" +
+                    "常见原因:原生库冲突(onnxruntime / libc++_shared 版本不一致)。请把这段文字发给开发者。"
+            )
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun errFile(ctx: Context) = File(ctx.filesDir, "voice_error.txt")
+
+    fun lastError(ctx: Context): String = try {
+        val f = errFile(ctx)
+        if (f.exists()) f.readText() else ""
+    } catch (e: Exception) {
+        ""
+    }
+
+    fun clearError(ctx: Context) {
+        try {
+            errFile(ctx).delete()
+        } catch (e: Exception) {
+        }
+    }
+
+    fun recordError(ctx: Context, title: String, detail: String) {
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        val text = time + "\n" + title + "\n\n" + detail
+        try {
+            errFile(ctx).writeText(text)
+        } catch (e: Exception) {
+        }
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(NotificationChannel("voice_err", "音库提示", NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val pi = PendingIntent.getActivity(
+                ctx, 31,
+                Intent(ctx, VoiceActivity::class.java).putExtra("showError", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val n = NotificationCompat.Builder(ctx, "voice_err")
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle(title)
+                .setContentText("点开查看完整原因")
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(41, n)
+        } catch (e: Exception) {
+        }
+    }
+
+    // ---------- 后台下载 / 导入(切换页面也不中断) ----------
+    val status = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    var onChange: (() -> Unit)? = null
+    private val mainH = Handler(Looper.getMainLooper())
+    private var lastTick = 0L
+
+    private fun fire() {
+        mainH.post { onChange?.invoke() }
+    }
+
+    private fun mb(n: Long): String = String.format(java.util.Locale.US, "%.1fMB", n / 1048576.0)
+
+    private fun tick(m: VoiceModel, done: Long, total: Long) {
+        val now = System.currentTimeMillis()
+        if (now - lastTick < 700) return
+        lastTick = now
+        status[m.id] = if (total > 0) {
+            "下载并解压中 " + mb(done) + " / " + mb(total) + "(" + (done * 100 / total) + "%)"
+        } else {
+            "下载并解压中 " + mb(done)
+        }
+        fire()
+    }
+
+    private fun finish(m: VoiceModel, err: String) {
+        busyId = ""
+        if (err.isEmpty()) status.remove(m.id) else status[m.id] = "失败:" + err
+        fire()
+    }
+
+    fun startDownload(ctx: Context, m: VoiceModel): Boolean {
+        if (busyId.isNotEmpty()) return false
+        val app = ctx.applicationContext
+        busyId = m.id
+        status[m.id] = "连接中…"
+        fire()
+        DownloadService.start(app)
+        Thread {
+            var err = ""
+            try {
+                download(app, m) { d, t -> tick(m, d, t) }
+            } catch (e: Throwable) {
+                err = describe(e)
+            }
+            finish(m, err)
+        }.start()
+        return true
+    }
+
+    fun startImport(ctx: Context, m: VoiceModel, uri: Uri): Boolean {
+        if (busyId.isNotEmpty()) return false
+        val app = ctx.applicationContext
+        busyId = m.id
+        status[m.id] = "导入中…"
+        fire()
+        DownloadService.start(app)
+        Thread {
+            var err = ""
+            try {
+                val ins = app.contentResolver.openInputStream(uri) ?: throw IllegalStateException("无法读取文件")
+                ins.use { extract(app, m, it, -1L) { d, t -> tick(m, d, t) } }
+            } catch (e: Throwable) {
+                err = describe(e)
+            }
+            finish(m, err)
+        }.start()
+        return true
     }
 
     private fun loadInner(ctx: Context, m: VoiceModel): TtsVoice {
