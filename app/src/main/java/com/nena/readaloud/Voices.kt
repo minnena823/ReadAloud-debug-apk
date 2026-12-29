@@ -81,6 +81,16 @@ class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoi
 
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         val s = if (nSpk > 0 && (sid < 0 || sid >= nSpk)) 0 else sid
+        val fin = java.util.concurrent.atomic.AtomicBoolean(false)
+        val wd = Thread {
+            try {
+                Thread.sleep(20000)
+                if (!fin.get()) Voices.watchdog(id, text)
+            } catch (e: InterruptedException) {
+            }
+        }
+        wd.isDaemon = true
+        wd.start()
         try {
             val a = tts.generate(text = text, sid = s, speed = speed)
             if (!okOnce) {
@@ -90,6 +100,9 @@ class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoi
             Pair(a.samples, a.sampleRate)
         } catch (e: Throwable) {
             throw IllegalStateException(Voices.describe(e))
+        } finally {
+            fin.set(true)
+            wd.interrupt()
         }
     }
 
@@ -354,6 +367,36 @@ object Voices {
         File(target, ".ok").writeText("1")
     }
 
+    @Volatile
+    var appCtx: Context? = null
+
+    fun watchdog(id: String, text: String) {
+        val c = appCtx ?: return
+        recordError(c, "合成超过 20 秒仍无响应", "音库 " + id + " 的合成调用 20 秒没有返回,可能卡在原生库里。\n正在合成的文字:" + text.take(60))
+    }
+
+    fun nativeReport(ctx: Context): String {
+        val sb = StringBuilder("APK 内 arm64-v8a 原生库:\n")
+        try {
+            java.util.zip.ZipFile(ctx.applicationInfo.sourceDir).use { z ->
+                val es = z.entries().toList().filter { it.name.startsWith("lib/arm64-v8a/") && it.name.endsWith(".so") }
+                if (es.isEmpty()) sb.append("(没有找到)\n")
+                for (e in es) {
+                    sb.append(e.name.substringAfterLast('/')).append("  ").append(e.size / 1024).append("KB")
+                    val bytes = z.getInputStream(e).use { it.readBytes() }
+                    val s = String(bytes, Charsets.ISO_8859_1)
+                    if (s.contains("OrtGetApiBase")) sb.append("  [含 OrtGetApiBase]")
+                    if (s.contains("libonnxruntime.so")) sb.append("  [引用 libonnxruntime.so]")
+                    if (s.contains("libc++_shared.so")) sb.append("  [引用 libc++_shared.so]")
+                    sb.append('\n')
+                }
+            }
+        } catch (e: Throwable) {
+            sb.append("读取失败:").append(describe(e))
+        }
+        return sb.toString()
+    }
+
     fun describe(e: Throwable): String {
         val sb = StringBuilder(e.javaClass.simpleName)
         if (!e.message.isNullOrBlank()) sb.append(": ").append(e.message)
@@ -370,13 +413,14 @@ object Voices {
 
     fun load(ctx: Context, m: VoiceModel): TtsVoice {
         val app = ctx.applicationContext
+        appCtx = app
         markLoading(app, m)
         try {
             return loadInner(app, m)
         } catch (e: Throwable) {
             clearMarker()
             val d = describe(e)
-            recordError(app, "加载「" + m.name + "」失败", d)
+            recordError(app, "加载「" + m.name + "」失败", d + "\n\n" + nativeReport(app))
             throw IllegalStateException(d)
         }
     }

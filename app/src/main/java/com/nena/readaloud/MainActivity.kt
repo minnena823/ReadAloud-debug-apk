@@ -680,7 +680,7 @@ class MainActivity : AppCompatActivity() {
         subTabs.tabMode = TabLayout.MODE_AUTO
         subTabs.setSelectedTabIndicatorHeight(dp(2))
         subTabs.tabRippleColor = null
-        for (n in listOf("书单", "收藏", "书签", "想法", "最近阅读")) subTabs.addTab(subTabs.newTab().setText(n))
+        for (n in listOf("书单", "收藏", "书签", "想法", "历史")) subTabs.addTab(subTabs.newTab().setText(n))
         subTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(t: TabLayout.Tab) {
                 sub = t.position

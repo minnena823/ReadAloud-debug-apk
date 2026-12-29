@@ -33,7 +33,7 @@ object Quote {
         val sp = SpannableString(text)
         val at = memo.length + 2
         if (note.isNotEmpty()) {
-            sp.setSpan(Bar(0xFFB39DDB.toInt(), ctx.dp(3), ctx.dp(10)), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sp.setSpan(Bar(0xFFBDBDBD.toInt(), ctx.dp(3), ctx.dp(10)), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sp.setSpan(ForegroundColorSpan(0xFF888888.toInt()), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sp.setSpan(RelativeSizeSpan(0.92f), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }

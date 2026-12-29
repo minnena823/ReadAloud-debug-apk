@@ -21,6 +21,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -96,8 +97,8 @@ object ShareCard {
         val authorBase = titleTop + titleLayout.height + 46
         val contentEnd = authorBase + (if (authorText.isNotEmpty()) 24 else -30)
         val footH = 200
-        val h = maxOf(contentEnd + 110 + footH + outer, 1500 + outer * 2)
-        val footTop = h - outer - footH
+        val footTop = contentEnd + 70
+        val h = footTop + footH + outer
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -276,8 +277,41 @@ object ShareCard {
             hs.addView(row)
             return hs
         }
+        fun colorRow(): HorizontalScrollView {
+            val hs = HorizontalScrollView(act)
+            hs.isHorizontalScrollBarEnabled = false
+            hs.setPadding(act.dp(2), act.dp(14), 0, act.dp(4))
+            val row = LinearLayout(act)
+            row.gravity = Gravity.CENTER_VERTICAL
+            val dots = ArrayList<View>()
+            fun paint() {
+                for ((i, v) in dots.withIndex()) {
+                    val on = i == scheme
+                    val g = android.graphics.drawable.GradientDrawable()
+                    g.shape = android.graphics.drawable.GradientDrawable.OVAL
+                    g.setColor(schemes[i].bg)
+                    g.setStroke(act.dp(if (on) 3 else 1), if (on) 0xFF1F7A6D.toInt() else 0xFFBBBBBB.toInt())
+                    v.background = g
+                }
+            }
+            for (i in schemes.indices) {
+                val v = View(act)
+                v.setOnClickListener {
+                    scheme = i
+                    paint()
+                    redraw()
+                }
+                val lp = LinearLayout.LayoutParams(act.dp(34), act.dp(34))
+                lp.rightMargin = act.dp(14)
+                row.addView(v, lp)
+                dots.add(v)
+            }
+            paint()
+            hs.addView(row)
+            return hs
+        }
         col.addView(chipRow(styleNames, { style }, { style = it }))
-        col.addView(chipRow(schemes.map { it.name }, { scheme }, { scheme = it }))
+        col.addView(colorRow())
         redraw()
         AlertDialog.Builder(act).setTitle("分享样式").setView(Dialogs.wrap(act, col))
             .setPositiveButton("分享") { _, _ ->

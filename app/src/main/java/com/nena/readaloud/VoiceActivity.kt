@@ -261,6 +261,7 @@ class VoiceActivity : AppCompatActivity() {
         row.setPadding(0, dp(8), 0, 0)
         row.addView(link("下载地址前缀") { mirrorDialog() })
         row.addView(link("HuggingFace 地址(日语)") { hfDialog() })
+        row.addView(link("原生库诊断") { showNativeReport() })
         box.addView(row)
     }
 
@@ -299,6 +300,29 @@ class VoiceActivity : AppCompatActivity() {
             return
         }
         render()
+    }
+
+    private fun showNativeReport() {
+        Toast.makeText(this, "正在检查…", Toast.LENGTH_SHORT).show()
+        val app = applicationContext
+        Thread {
+            val text = Voices.nativeReport(app)
+            ui.post {
+                if (isFinishing) return@post
+                val t = TextView(this)
+                t.text = text
+                t.textSize = 13f
+                t.setTextIsSelectable(true)
+                val sv = ScrollView(this)
+                sv.addView(t)
+                AlertDialog.Builder(this).setTitle("原生库诊断").setView(Dialogs.wrap(this, sv))
+                    .setPositiveButton("复制") { _, _ ->
+                        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("native", text))
+                    }
+                    .setNegativeButton("关闭", null).show()
+            }
+        }.start()
     }
 
     private fun showError() {
