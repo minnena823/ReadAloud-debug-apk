@@ -55,13 +55,37 @@ android {
     }
 }
 
+val sherpaVer = "1.12.29"
+val sherpaAar = layout.projectDirectory.file("libs/sherpa-onnx-static-link-onnxruntime-$sherpaVer.aar").asFile
+val sherpaUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/$sherpaVer/sherpa-onnx-static-link-onnxruntime-$sherpaVer.aar"
+val sherpaStatic: Boolean = run {
+    if (sherpaAar.exists() && sherpaAar.length() > 1_000_000L) return@run true
+    try {
+        sherpaAar.parentFile.mkdirs()
+        val tmp = File(sherpaAar.parentFile, "sherpa-download.tmp")
+        URL(sherpaUrl).openStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+        check(tmp.length() > 1_000_000L) { "downloaded file too small" }
+        check(tmp.renameTo(sherpaAar)) { "rename failed" }
+        println("sherpa static-link AAR downloaded: " + sherpaAar.length() + " bytes")
+        true
+    } catch (e: Exception) {
+        println("sherpa static-link AAR download failed, fallback to jitpack build: " + e)
+        false
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.documentfile:documentfile:1.0.1")
-    implementation("com.github.k2-fsa:sherpa-onnx:v1.12.29")
+    if (sherpaStatic) {
+        implementation(files(sherpaAar))
+        implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    } else {
+        implementation("com.github.k2-fsa:sherpa-onnx:v1.12.29")
+    }
     implementation("org.apache.commons:commons-compress:1.26.2")
 }
 

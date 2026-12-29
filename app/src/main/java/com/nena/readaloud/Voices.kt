@@ -70,7 +70,7 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
     }
 }
 
-class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoice {
+class SherpaVoice(override val id: String, private val tts: OfflineTts, private val info: String = "") : TtsVoice {
     private val lock = ReentrantLock()
     private var okOnce = false
     private val nSpk: Int = try {
@@ -93,6 +93,12 @@ class SherpaVoice(override val id: String, private val tts: OfflineTts) : TtsVoi
         wd.start()
         try {
             val a = tts.generate(text = text, sid = s, speed = speed)
+            if (a.samples.isEmpty() || a.sampleRate <= 0) {
+                val msg = "合成返回了空音频(采样率 " + a.sampleRate + ",样本数 " + a.samples.size + ")。声音编号 " + s +
+                    ",语速 " + speed + "。\n" + info
+                Voices.appCtx?.let { Voices.recordError(it, "合成结果为空", msg) }
+                throw IllegalStateException(msg)
+            }
             if (!okOnce) {
                 okOnce = true
                 Voices.clearMarker()
@@ -627,6 +633,10 @@ object Voices {
             )
         }
         val cfg = OfflineTtsConfig(model = model, ruleFsts = fsts)
-        return SherpaVoice(m.id, OfflineTts(config = cfg))
+        val espDir = File(d, "espeak-ng-data")
+        val info = "模型目录:" + (d.list()?.sorted()?.take(30)?.joinToString(",") ?: "(空)") +
+            "\nespeak-ng-data:" + (if (espDir.isDirectory) "存在,共 " + (espDir.list()?.size ?: 0) + " 项" else "不存在") +
+            ";lexicon:" + (if (lex.isEmpty()) "无" else "有") + ";dict:" + (if (dict.isEmpty()) "无" else "有")
+        return SherpaVoice(m.id, OfflineTts(config = cfg), info)
     }
 }
