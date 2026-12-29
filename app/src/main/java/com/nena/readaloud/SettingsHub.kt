@@ -35,12 +35,6 @@ object SettingsHub {
         }.setNegativeButton("关闭", null).show()
     }
 
-    fun voiceMenu(act: AppCompatActivity) {
-        AlertDialog.Builder(act).setTitle("朗读声音").setItems(arrayOf("语音库", "朗读设置")) { _, w ->
-            if (w == 0) act.startActivity(Intent(act, VoiceActivity::class.java)) else SettingsUi.listen(act)
-        }.setNegativeButton("关闭", null).show()
-    }
-
     private fun openNotificationSettings(act: AppCompatActivity) {
         try {
             act.startActivity(

@@ -604,7 +604,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         findViewById<View>(R.id.bSettings).setOnClickListener { openSettings() }
         findViewById<View>(R.id.bPrevS).setOnClickListener { svc?.stepSent(-1) }
         findViewById<View>(R.id.bNextS).setOnClickListener { svc?.stepSent(1) }
-        findViewById<View>(R.id.tvVoice).setOnClickListener { SettingsHub.voiceMenu(this) }
+        findViewById<View>(R.id.tvVoice).setOnClickListener { SettingsUi.listen(this) }
         bPlay.setOnClickListener {
             started = true
             clearSearch()

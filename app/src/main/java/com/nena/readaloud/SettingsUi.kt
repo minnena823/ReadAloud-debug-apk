@@ -3,7 +3,6 @@ package com.nena.readaloud
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
@@ -150,7 +149,7 @@ object SettingsUi {
             val names = ArrayList(Fonts.names)
             if (Prefs.fontFile.isNotEmpty()) names.add("自定义")
             for ((i, n) in names.withIndex()) {
-                val c = pill(act, n.substringBefore("(") , Prefs.fontIdx == i) {
+                val c = pill(act, n.substringBefore("("), Prefs.fontIdx == i) {
                     Prefs.fontIdx = i
                     onChange()
                     renderFonts()
@@ -277,22 +276,12 @@ object SettingsUi {
         val row = LinearLayout(act)
         row.orientation = LinearLayout.HORIZONTAL
         row.setPadding(0, act.dp(16), 0, 0)
-        val v1 = label(act, "语音库(离线音源)", 14f, Pal.accent)
+        val v1 = label(act, "语音库", 14f, Pal.accent)
         v1.setOnClickListener {
             dlg.dismiss()
             act.startActivity(Intent(act, VoiceActivity::class.java))
         }
-        val v2 = label(act, "系统语音设置", 14f, Pal.accent)
-        v2.setPadding(act.dp(20), 0, 0, 0)
-        v2.setOnClickListener {
-            try {
-                act.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
-            } catch (e: Exception) {
-                act.startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        }
         row.addView(v1)
-        row.addView(v2)
         box.addView(row)
         present(dlg, box, true)
     }
