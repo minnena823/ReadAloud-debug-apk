@@ -90,6 +90,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     private var useSherpa = false
     private var loadingVoice = false
     private var piperMode = false
+    private var piperKind = 0
     private var screenRx: android.content.BroadcastReceiver? = null
     private var session: MediaSession? = null
     var plIds: List<String> = emptyList()
@@ -137,12 +138,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         try {
             registerReceiver(object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: android.content.Context?, i: Intent?) {
-                    if (playing && getSharedPreferences("settings_hub", MODE_PRIVATE).getBoolean("lock_mode", false)) {
-                        try {
-                            startActivity(Intent(this@SpeakService, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                        } catch (e: Throwable) {
-                        }
-                    }
+                    if (playing && getSharedPreferences("settings_hub", MODE_PRIVATE).getBoolean("lock_mode", false)) showLock()
                 }
             }.also { screenRx = it }, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
         } catch (e: Throwable) {
@@ -171,7 +167,11 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     if (action == A_FAV) handler.post {
                         toggleFavorite()
                         refreshUi()
-                    } else if (action == "open") handler.post { openReader() }
+                    } else if (action == "mode") handler.post {
+                        setPlMode((Prefs.plMode + 1) % 3)
+                        Toast.makeText(this@SpeakService, modeName(), Toast.LENGTH_SHORT).show()
+                        refreshUi()
+                    }
                 }
             })
             ms.isActive = true
@@ -264,13 +264,49 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         return art
     }
 
+    private fun showLock() {
+        val i = Intent(this, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        try {
+            startActivity(i)
+        } catch (e: Throwable) {
+        }
+        try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                val ch = NotificationChannel("lock_fsi", "锁屏控制页", NotificationManager.IMPORTANCE_HIGH)
+                ch.setSound(null, null)
+                ch.enableVibration(false)
+                ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                nm.createNotificationChannel(ch)
+            }
+            val pi = PendingIntent.getActivity(this, 77, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "lock_fsi") else Notification.Builder(this)
+            b.setSmallIcon(R.drawable.ic_stat_logo).setContentTitle(book?.title ?: "朗读").setFullScreenIntent(pi, true)
+                .setContentIntent(pi).setAutoCancel(true).setCategory(Notification.CATEGORY_ALARM)
+            nm.notify(78, b.build())
+            handler.postDelayed({ nm.cancel(78) }, 5000)
+        } catch (e: Throwable) {
+        }
+    }
+
+    private fun showAuthor(): Boolean =
+        getSharedPreferences("settings_hub", MODE_PRIVATE).getBoolean("notif_author", true)
+
+    private fun modeIcon(): Int = when (Prefs.plMode) {
+        1 -> R.drawable.ic_shuffle
+        2 -> R.drawable.ic_repeat
+        else -> R.drawable.ic_toc
+    }
+
+    private fun modeName(): String = arrayOf("顺序播放", "乱序播放", "单本循环")[Prefs.plMode.coerceIn(0, 2)]
+
     private fun updateSession() {
         val ms = session ?: return
         try {
             val b = book
             val md = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, b?.title ?: "朗读")
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, b?.author ?: "")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, if (showAuthor()) (b?.author ?: "") else "")
             albumArt()?.let { md.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
             ms.setMetadata(md.build())
             val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
@@ -278,7 +314,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             val fav = b?.favorite == true
             ms.setPlaybackState(
                 PlaybackState.Builder().setActions(actions)
-                    .addCustomAction(PlaybackState.CustomAction.Builder("open", "打开", R.drawable.ic_open_circle).build())
+                    .addCustomAction(PlaybackState.CustomAction.Builder("mode", modeName(), modeIcon()).build())
                     .addCustomAction(
                         PlaybackState.CustomAction.Builder(
                             A_FAV, if (fav) "已收藏" else "收藏", if (fav) R.drawable.ic_heart_fill else R.drawable.ic_heart
@@ -312,7 +348,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         b.setSmallIcon(R.drawable.ic_stat_logo)
             .setColor(0xFF1F7A6D.toInt())
             .setContentTitle(book?.title ?: "朗读")
-            .setContentText(book?.author ?: "")
+            .setContentText(if (showAuthor()) (book?.author ?: "") else "")
             .setContentIntent(open)
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
@@ -471,9 +507,11 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             useSherpa = true
             engineName = (if (m.type == "online") "在线音库:" else "离线音库:") + m.name
             piperMode = Voices.isPiper(m)
+            piperKind = if (m.type == "piperplus") 2 else if (m.id.startsWith("vits-piper-zh")) 1 else 0
             Sent.minLen = if (piperMode) 9 else 5
         } else {
             piperMode = false
+            piperKind = 0
             Sent.minLen = 5
             if (!ttsReady) {
                 pendingPlay = true
@@ -716,6 +754,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         val sid = Prefs.sid(key)
         val speed = Prefs.rate
         val pm = piperMode
+        val kind = piperKind
         val q = LinkedBlockingQueue<Item>(2)
         val ch0 = chapter
         val p0 = para
@@ -728,6 +767,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
 
         Thread {
             try {
+                var fails = 0
                 var curCh = ch0
                 var ps = c.paragraphs(curCh)
                 var p = p0
@@ -750,10 +790,29 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     }
                     val st = Sent.text(txt, rs[s]).trim()
                     if (Sent.speakable(st)) {
-                        val r = voice.generate(st, sid, speed)
+                        val synth = when (kind) {
+                            2 -> Sent.softEnd(st)
+                            1 -> "，" + st
+                            else -> st
+                        }
+                        val r = try {
+                            voice.generate(synth, sid, speed)
+                        } catch (e: Throwable) {
+                            fails++
+                            if (fails == 1) {
+                                Voices.appCtx?.let { Voices.recordError(it, "朗读某一句失败(已跳过)", "句子:" + st + "\n" + Voices.describe(e)) }
+                            }
+                            if (fails >= 4) throw e
+                            s++
+                            continue
+                        }
                         val sr = r.second
-                        val audio = if (pm) Voices.polish(r.first, sr) else r.first
-                        val lead = if (pm) sr * 60 / 1000 else 0
+                        val audio = when (kind) {
+                            1 -> Voices.polish(r.first, sr, false, 0, 60, 0.004f)
+                            2 -> Voices.polish(r.first, sr, true, 30, 160, 0.002f)
+                            else -> r.first
+                        }
+                        val lead = if (kind == 2) sr * 60 / 1000 else 0
                         val mul = if (pm) 1.5f else 1f
                         val ms = (Sent.pauseMs(st, s == rs.size - 1) * mul * Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)).toInt()
                         val pad = (sr.toLong() * ms / 1000L).toInt().coerceAtLeast(0)
@@ -768,7 +827,8 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                 if (gen == g) {
                     handler.post {
                         if (gen == g) {
-                            Toast.makeText(this, "离线朗读出错:" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                            Voices.appCtx?.let { Voices.recordError(it, "离线朗读出错", Voices.describe(e)) }
+                            Toast.makeText(this, "朗读出错,详情见 语音库 → 报错记录", Toast.LENGTH_LONG).show()
                             pause()
                         }
                     }

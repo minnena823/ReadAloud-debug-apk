@@ -143,7 +143,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val armRunnable = Runnable {
-        if (hoverRow is Row.B && dragMoved) {
+        if ((hoverRow is Row.B || hoverRow is Row.F) && dragMoved) {
             armed = true
             hoverView?.setBackgroundColor(Pal.hl)
             hoverView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -312,6 +312,20 @@ class MainActivity : AppCompatActivity() {
         armed = false
     }
 
+    private fun shelfOrder(): List<String> =
+        getSharedPreferences("shelf", MODE_PRIVATE).getString("order", "")!!.split(",").filter { it.isNotEmpty() }
+
+    private fun commitShelf() {
+        val order = rows.mapNotNull {
+            when (it) {
+                is Row.F -> "f:" + it.folder.id
+                is Row.B -> "b:" + it.book.id
+                else -> null
+            }
+        }
+        getSharedPreferences("shelf", MODE_PRIVATE).edit().putString("order", order.joinToString(",")).apply()
+    }
+
     private fun commitOrder(b: Book) {
         if (Prefs.sort != 0) {
             Toast.makeText(this, "当前不是手动顺序,请先在「排序」里选择「手动顺序」", Toast.LENGTH_LONG).show()
@@ -381,19 +395,18 @@ class MainActivity : AppCompatActivity() {
             val from = vh.bindingAdapterPosition
             val to = target.bindingAdapterPosition
             if (from !in rows.indices || to !in rows.indices) return false
-            if (dragFolder != null) {
-                if (rows[from] !is Row.F || rows[to] !is Row.F) return false
-                val it0 = rows.removeAt(from)
-                rows.add(to, it0)
-                adapter.notifyItemMoved(from, to)
-                return true
+            val a = rows[from]
+            val t = rows[to]
+            if (!((a is Row.F || a is Row.B) && (t is Row.F || t is Row.B))) return false
+            if (a is Row.F) {
+                if (Prefs.sort != 0 && t !is Row.F) return false
+            } else {
+                if (Prefs.sort != 0 || armed) return false
             }
-            if (Prefs.sort != 0 || armed) return false
-            if (rows[from] !is Row.B || rows[to] !is Row.B) return false
-            val item = rows.removeAt(from)
-            rows.add(to, item)
+            val it0 = rows.removeAt(from)
+            rows.add(to, it0)
             adapter.notifyItemMoved(from, to)
-            clearHover()
+            if (a is Row.B) clearHover()
             return true
         }
 
@@ -452,12 +465,7 @@ class MainActivity : AppCompatActivity() {
                 clearHover()
                 hoverRow = frow
                 hoverView = found
-                if (frow is Row.F) {
-                    found.setBackgroundColor(Pal.hl)
-                    if (dragMoved) shrinkDrag(true)
-                } else {
-                    handler.postDelayed(armRunnable, ARM_MS)
-                }
+                handler.postDelayed(armRunnable, ARM_MS)
             }
         }
 
@@ -479,6 +487,7 @@ class MainActivity : AppCompatActivity() {
                         Store.folders.addAll(order)
                         Store.save()
                     }
+                    if (Prefs.sort == 0) commitShelf()
                     rebuild()
                 }
                 return
@@ -490,7 +499,7 @@ class MainActivity : AppCompatActivity() {
             dragBook = null
             if (b == null) return
             when {
-                tgt is Row.F -> rv.post {
+                tgt is Row.F && wasArmed -> rv.post {
                     Store.moveToFolder(b, tgt.folder.id)
                     Store.save()
                     rebuild()
@@ -498,7 +507,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 tgt is Row.B && wasArmed && tgt.book.id != b.id -> rv.post { mergeDialog(b, tgt.book) }
                 !dragMoved -> rv.post { enterEdit(b.id) }
-                else -> rv.post { commitOrder(b) }
+                else -> rv.post {
+                    if (Prefs.sort == 0) commitShelf()
+                    commitOrder(b)
+                }
             }
         }
     })
@@ -1249,8 +1261,19 @@ class MainActivity : AppCompatActivity() {
                     }
                     for (b in sorted(Store.books.filter { matchSearch(it) })) rows.add(Row.B(b))
                 } else {
-                    for (f in Store.folders) rows.add(Row.F(f, countIn(f)))
-                    for (b in sorted(Store.books.filter { it.folderId == null })) rows.add(Row.B(b))
+                    val shelf = ArrayList<Row>()
+                    for (f in Store.folders) shelf.add(Row.F(f, countIn(f)))
+                    for (b in sorted(Store.books.filter { it.folderId == null })) shelf.add(Row.B(b))
+                    val ord = shelfOrder()
+                    if (Prefs.sort == 0 && ord.isNotEmpty()) {
+                        fun key(r0: Row): String = if (r0 is Row.F) "f:" + r0.folder.id else "b:" + (r0 as Row.B).book.id
+                        rows.addAll(shelf.withIndex().sortedBy { (i, r0) ->
+                            val k = ord.indexOf(key(r0))
+                            if (k >= 0) 10000 + k else i
+                        }.map { it.value })
+                    } else {
+                        rows.addAll(shelf)
+                    }
                 }
             }
             1 -> for (b in sorted(Store.books.filter { it.favorite && matchSearch(it) })) rows.add(Row.B(b))

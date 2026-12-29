@@ -572,43 +572,15 @@ class PlaylistPage(private val act: AppCompatActivity) {
 
     private fun itemMenu(pl: Playlist, pos: Int) {
         val id = pl.items.getOrNull(pos) ?: return
-        val items = arrayOf(
-            "下一首播放", "置顶", "从书单移除",
-            if (pl.showAuthor) "隐藏作者" else "显示作者", if (pl.showCp) "隐藏CP" else "显示CP", "从书架删除"
-        )
-        AlertDialog.Builder(act).setItems(items) { _, w ->
-            when (w) {
-                0 -> queueNext(listOf(id))
-                1 -> {
-                    pl.items.removeAt(pos)
-                    pl.items.add(0, id)
-                    Store.save()
-                    refresh()
-                }
-                2 -> {
-                    pl.items.removeAt(pos)
-                    Store.save()
-                    refresh()
-                }
-                3 -> {
-                    pl.showAuthor = !pl.showAuthor
-                    Store.save()
-                    refresh()
-                }
-                4 -> {
-                    pl.showCp = !pl.showCp
-                    Store.save()
-                    refresh()
-                }
-                else -> bookOf(id)?.let { b ->
-                    AlertDialog.Builder(act).setMessage("从书架彻底删除《${b.title}》?")
-                        .setPositiveButton("删除") { _, _ ->
-                            Store.deleteBook(b)
-                            Store.save()
-                            refresh()
-                        }.setNegativeButton("取消", null).show()
-                }
+        AlertDialog.Builder(act).setItems(arrayOf("置顶", "从书单移除")) { _, w ->
+            if (w == 0) {
+                pl.items.removeAt(pos)
+                pl.items.add(0, id)
+            } else {
+                pl.items.removeAt(pos)
             }
+            Store.save()
+            refresh()
         }.show()
     }
 

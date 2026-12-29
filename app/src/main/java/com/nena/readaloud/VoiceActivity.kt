@@ -186,29 +186,41 @@ class VoiceActivity : AppCompatActivity() {
         selList.orientation = LinearLayout.VERTICAL
         box.addView(selList)
         var any = false
+        val acc = ArrayList<Pair<String, View>>()
         for (m in Voices.list) {
             if (k !in m.langs || !Voices.installed(this, m)) continue
             any = true
-            val grp = LinearLayout(this)
-            grp.orientation = LinearLayout.VERTICAL
-            grp.tag = m.id
             val sps = m.speakers.filter { it.lang == k }
             if (sps.isEmpty()) {
                 val sid = Voices.defaultSid(m, k)
-                grp.addView(
-                    voiceRow(m.name, if (m.type == "online") "在线音库" else "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }
+                acc.add(
+                    Pair(
+                        m.id + "#d",
+                        voiceRow(m.name, if (m.type == "online") "在线音库" else "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }
+                    )
                 )
             } else {
                 for (sp in sps) {
-                    grp.addView(
-                        voiceRow(sp.name, m.name, Prefs.voice(k) == m.id && Prefs.sid(k) == sp.sid, { preview(m, k, sp.sid) }) {
-                            apply(k, m, sp.sid)
-                        }
+                    acc.add(
+                        Pair(
+                            m.id + "#" + sp.sid,
+                            voiceRow(sp.name, m.name, Prefs.voice(k) == m.id && Prefs.sid(k) == sp.sid, { preview(m, k, sp.sid) }) {
+                                apply(k, m, sp.sid)
+                            }
+                        )
                     )
                 }
             }
-            selList.addView(grp)
-            attachDrag(grp, selList)
+        }
+        val ro = Voices.rowOrder()
+        val sortedRows = acc.withIndex().sortedBy { (i, p) ->
+            val idx = ro.indexOf(p.first)
+            if (idx >= 0) idx else 1000 + i
+        }.map { it.value }
+        for ((key, view) in sortedRows) {
+            view.tag = key
+            selList.addView(view)
+            attachDrag(view, selList)
         }
         if (!any) {
             val h = tv("还没有下载" + langNames[k] + "的离线音库。下载后,里面的声音会自动出现在上面,点一下即可使用。", 13f, Pal.sub)
@@ -220,9 +232,7 @@ class VoiceActivity : AppCompatActivity() {
         box.addView(section("音库管理"))
         box.addView(link("＋ 添加在线音库(Azure / OpenAI 兼容)") { onlineDialog() })
         box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
-        if (Voices.lastError(this).isNotEmpty()) {
-            box.addView(link("查看上次报错详情") { showError() })
-        }
+        box.addView(link("报错记录") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "errors")) })
         for (m in Voices.list) {
             if (k !in m.langs) continue
             val inst = Voices.installed(this, m)
@@ -281,15 +291,13 @@ class VoiceActivity : AppCompatActivity() {
         box.addView(row)
     }
 
-    private fun attachDrag(grp: LinearLayout, list: LinearLayout) {
-        for (i in 0 until grp.childCount) {
-            grp.getChildAt(i).setOnLongClickListener {
-                grp.alpha = 0.4f
-                grp.startDragAndDrop(null, View.DragShadowBuilder(grp), grp, 0)
-                true
-            }
+    private fun attachDrag(row: View, list: LinearLayout) {
+        row.setOnLongClickListener {
+            row.alpha = 0.4f
+            row.startDragAndDrop(null, View.DragShadowBuilder(row), row, 0)
+            true
         }
-        grp.setOnDragListener { v, ev ->
+        row.setOnDragListener { v, ev ->
             val dragged = ev.localState as? View
             when (ev.action) {
                 android.view.DragEvent.ACTION_DRAG_STARTED -> dragged != null
@@ -310,7 +318,7 @@ class VoiceActivity : AppCompatActivity() {
                         v.alpha = 1f
                         val ids = ArrayList<String>()
                         for (i in 0 until list.childCount) (list.getChildAt(i).tag as? String)?.let { ids.add(it) }
-                        Voices.setOrder(this, ids)
+                        Voices.setRowOrder(this, ids)
                     }
                     true
                 }
@@ -508,6 +516,7 @@ class VoiceActivity : AppCompatActivity() {
         t.setLineSpacing(0f, 1.2f)
         val sv = ScrollView(this)
         sv.addView(t)
+        sv.minimumHeight = (resources.displayMetrics.heightPixels * 0.62f).toInt()
         errDlg = AlertDialog.Builder(this).setTitle("音库报错详情").setView(Dialogs.wrap(this, sv))
             .setPositiveButton("复制") { _, _ ->
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager

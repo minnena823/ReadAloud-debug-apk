@@ -355,6 +355,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             menu.add(0, 3, 2, "复制")
             menu.add(0, 5, 3, "朗读")
             menu.add(0, 6, 4, "分享")
+            menu.add(0, 7, 5, "搜索")
             selActive = true
             clearSearch()
             return true
@@ -364,7 +365,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             var changed = false
             for (i in menu.size() - 1 downTo 0) {
                 val id = menu.getItem(i).itemId
-                if (id != 1 && id != 2 && id != 3 && id != 5 && id != 6) {
+                if (id != 1 && id != 2 && id != 3 && id != 5 && id != 6 && id != 7) {
                     menu.removeItem(id)
                     changed = true
                 }
@@ -427,6 +428,16 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             6 -> {
                 val text = plainText(pa, pb).trim()
                 if (text.isNotEmpty()) ShareCard.pick(this, text, book.title, book.author)
+            }
+            7 -> {
+                val q = plainText(pa, pb).trim().take(80)
+                if (q.isNotEmpty()) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.baidu.com/s?wd=" + Uri.encode(q))))
+                    } catch (e: Exception) {
+                        Toast.makeText(this, "没有可用的浏览器", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }

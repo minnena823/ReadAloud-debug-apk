@@ -264,19 +264,20 @@ object Voices {
 
     fun isPiper(m: VoiceModel?): Boolean = m != null && (m.type == "piperplus" || m.id.startsWith("vits-piper"))
 
-    fun polish(x: FloatArray, sr: Int): FloatArray {
+    fun polish(x: FloatArray, sr: Int, trimStart: Boolean, fadeInMs: Int, fadeOutMs: Int, tailThr: Float): FloatArray {
         if (x.size < sr / 10) return x
-        val thr = 0.01f
         var a = 0
         var b = x.size
-        while (a < b && Math.abs(x[a]) < thr) a++
-        while (b > a && Math.abs(x[b - 1]) < thr) b--
-        a = maxOf(0, a - sr / 100)
-        b = minOf(x.size, b + sr / 50)
+        if (trimStart) {
+            while (a < b && Math.abs(x[a]) < 0.01f) a++
+            a = maxOf(0, a - sr / 100)
+        }
+        while (b > a && Math.abs(x[b - 1]) < tailThr) b--
+        b = minOf(x.size, b + sr * 60 / 1000)
         if (b - a < sr / 10) return x
         val y = x.copyOfRange(a, b)
-        val fi = minOf(sr * 30 / 1000, y.size / 4)
-        val fo = minOf(sr * 60 / 1000, y.size / 3)
+        val fi = minOf(sr * fadeInMs / 1000, y.size / 4)
+        val fo = minOf(sr * fadeOutMs / 1000, y.size / 3)
         for (i in 0 until fi) y[i] *= (0.5f - 0.5f * Math.cos(Math.PI * i / fi).toFloat())
         for (i in 0 until fo) y[y.size - 1 - i] *= (0.5f - 0.5f * Math.cos(Math.PI * i / fo).toFloat())
         var sum = 0.0
@@ -290,6 +291,31 @@ object Voices {
             for (i in y.indices) y[i] *= g
         }
         return y
+    }
+
+    fun rowOrder(): List<String> =
+        (appCtx?.getSharedPreferences("voices", Context.MODE_PRIVATE)?.getString("row_order", "") ?: "").split(",").filter { it.isNotEmpty() }
+
+    fun setRowOrder(ctx: Context, shown: List<String>) {
+        val rest = rowOrder().filter { it !in shown }
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putString("row_order", (shown + rest).joinToString(",")).apply()
+    }
+
+    private fun logFile(ctx: Context) = File(ctx.filesDir, "voice_error_log.txt")
+
+    fun errorLog(ctx: Context): String = try {
+        val f = logFile(ctx)
+        if (f.exists()) f.readText() else ""
+    } catch (e: Exception) {
+        ""
+    }
+
+    fun clearErrorLog(ctx: Context) {
+        try {
+            logFile(ctx).delete()
+            errFile(ctx).delete()
+        } catch (e: Exception) {
+        }
     }
 
     fun pauseScale(): Float {
@@ -728,6 +754,12 @@ object Voices {
         val text = time + "\n" + title + "\n\n" + detail
         try {
             errFile(ctx).writeText(text)
+        } catch (e: Exception) {
+        }
+        try {
+            val lf = logFile(ctx)
+            val old = if (lf.exists()) lf.readText() else ""
+            lf.writeText((text + "\n\n━━━━━━━━━━━━\n\n" + old).take(80000))
         } catch (e: Exception) {
         }
         mainH.post { onErrorListener?.invoke() }

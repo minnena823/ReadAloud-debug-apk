@@ -105,6 +105,13 @@ object Sent {
         return idx
     }
 
+    fun softEnd(t: String): String {
+        var k = t.length - 1
+        while (k >= 0 && (t[k].isWhitespace() || CLOSE.indexOf(t[k]) >= 0)) k--
+        if (k < 0) return t
+        return if (WEAK.indexOf(t[k]) >= 0) t.substring(0, k) + "。" + t.substring(k + 1) else t
+    }
+
     fun speakable(t: String): Boolean = t.any { it.isLetterOrDigit() }
 
     fun pauseMs(piece: String, endOfPara: Boolean): Int {
