@@ -195,7 +195,7 @@ class SettingsActivity : AppCompatActivity() {
         })
         body.addView(tv("若关屏后锁屏页不出现:请在手机「设置 → 应用 → 书叶集 → 权限」里打开「后台弹出界面」「锁屏显示」「悬浮窗」。点上面的测试能确认控制页本身是否正常。", 12f, Pal.sub).also { it.setPadding(0, 0, 0, dp(8)) })
         body.addView(row("隐私设置(存储、相机等权限)", "›") { SettingsHub.openAppDetails(this) })
-        body.addView(row("清除缓存", "›") { SettingsHub.clearCache(this) })
+
     }
 
     private fun viewPage() {

@@ -309,6 +309,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         ReaderGrid.apply(txt, pr)
         txt.setText(b, TextView.BufferType.SPANNABLE)
         spannable = txt.text as? Spannable
+        ReaderGrid.justify(txt)
         curSpan = null
         annSpans.clear()
         searchSpans.clear()

@@ -174,7 +174,10 @@ object SettingsUi {
         r4.orientation = LinearLayout.HORIZONTAL
         r4.gravity = Gravity.CENTER_VERTICAL
         r4.setPadding(0, act.dp(16), 0, 0)
-        r4.addView(label(act, "段首缩进"))
+        val lcol = LinearLayout(act)
+        lcol.gravity = Gravity.CENTER_VERTICAL
+        lcol.addView(label(act, "段首缩进"))
+        r4.addView(lcol, LinearLayout.LayoutParams(0, -2, 1f))
         val sw = SwitchCompat(act)
         sw.isChecked = Prefs.indent
         sw.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
@@ -182,8 +185,13 @@ object SettingsUi {
             Prefs.indent = on
             onChange()
         }
-        r4.addView(sw, LinearLayout.LayoutParams(-2, -2).also { it.leftMargin = act.dp(10) })
-        r4.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
+        lcol.addView(sw, LinearLayout.LayoutParams(-2, -2).also { it.leftMargin = act.dp(10) })
+        val slp = sleepBlock(act)
+        slp.orientation = LinearLayout.HORIZONTAL
+        slp.gravity = Gravity.CENTER_VERTICAL
+        slp.setPadding(0, 0, 0, 0)
+        (slp.getChildAt(0) as TextView).setPadding(0, 0, act.dp(10), 0)
+        r4.addView(slp, LinearLayout.LayoutParams(0, -2, 1f).also { it.leftMargin = act.dp(10) })
         val b1 = label(act, "朗读设置", 14f, Pal.accent)
         b1.setPadding(act.dp(10), act.dp(6), act.dp(10), act.dp(6))
         b1.setOnClickListener {
@@ -196,11 +204,15 @@ object SettingsUi {
             dlg.dismiss()
             act.startActivity(Intent(act, VoiceActivity::class.java))
         }
-        r4.addView(b1)
-        r4.addView(b2)
         box.addView(r4)
+        val r5 = LinearLayout(act)
+        r5.orientation = LinearLayout.HORIZONTAL
+        r5.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        r5.setPadding(0, act.dp(14), 0, 0)
+        r5.addView(b1)
+        r5.addView(b2)
+        box.addView(r5)
 
-        box.addView(sleepBlock(act))
         present(dlg, box, false)
     }
 

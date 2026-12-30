@@ -303,19 +303,22 @@ class MainActivity : AppCompatActivity() {
         if (h.card.tag !is IntArray) h.card.tag = intArrayOf(clp.width, clp.height)
         (h.card.tag as IntArray).let { clp.width = it[0]; clp.height = it[1] }
         h.card.layoutParams = clp
-        if (!inPanel && gridMode() && list.height > 0) {
+        if ((inPanel || gridMode()) && h.itemView.layoutParams != null) {
+        val il = h.itemView.layoutParams
+        if (!inPanel && list.height > 0) {
+        val dpx = h.itemView.resources.displayMetrics.density
         val availH = list.height - list.paddingTop - list.paddingBottom
-        val chPx = ((availH - h.itemView.context.dp(104)) / 3).coerceIn(h.itemView.context.dp(90), h.itemView.context.dp(170))
+        val chPx = ((availH - 178 * dpx) / 3f).coerceIn(100 * dpx, 150 * dpx).toInt()
         val gl = h.card.layoutParams
         gl.height = chPx
-        gl.width = (chPx * 0.72f).toInt()
         h.card.layoutParams = gl
-        val il = h.itemView.layoutParams
-        if (il != null) {
+        il.height = chPx + (84 * dpx).toInt()
+        } else {
         il.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        }
         h.itemView.layoutParams = il
         }
-        }
+
             val r = data[position]
             val grid = getItemViewType(position) == 1
             val ctx = h.itemView.context
