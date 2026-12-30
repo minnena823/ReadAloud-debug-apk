@@ -232,6 +232,49 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         if (lvl in 1..6) b.setSpan(RelativeSizeSpan(floatArrayOf(1f, 1.6f, 1.4f, 1.25f, 1.12f, 1.05f, 1f)[lvl]), a, e, fl)
     }
 
+    private var gridOn = true
+    private var gridHooked = false
+    private var gridW = -1
+
+    private fun applyGrid() {
+        val w = txt.width - txt.paddingLeft - txt.paddingRight
+        if (w <= 0) {
+            txt.post { if (txt.width > 0) applyGrid() }
+            return
+        }
+        var ls = 0f
+        if (gridOn) {
+            val px = txt.textSize
+            val n = Math.floor(((w - 2f) / px).toDouble()).toInt().coerceAtLeast(1)
+            ls = (((w - 2f) / n - px) / px).coerceIn(0f, 0.35f)
+        }
+        if (Math.abs(txt.letterSpacing - ls) > 0.0005f) txt.letterSpacing = ls
+    }
+
+    private fun checkGrid(pr: List<String>) {
+        var cjk = 0
+        var all = 0
+        for (p in pr) {
+            for (c in p) {
+                if (c.isWhitespace()) continue
+                all++
+                if (c in '\u3040'..'\u30FF' || c in '\u3400'..'\u9FFF') cjk++
+            }
+            if (all > 2000) break
+        }
+        gridOn = all > 0 && cjk * 2 > all
+        if (!gridHooked) {
+            gridHooked = true
+            txt.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+                if (r - l != gridW) {
+                    gridW = r - l
+                    applyGrid()
+                }
+            }
+        }
+        applyGrid()
+    }
+
     private fun buildText() {
         val pr = paras()
         val ind = indentStr()
@@ -263,6 +306,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             b.setSpan(RelativeSizeSpan(0.45f), gs, gs + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             plain += p.length + 1
         }
+        checkGrid(pr)
         txt.setText(b, TextView.BufferType.SPANNABLE)
         spannable = txt.text as? Spannable
         curSpan = null
