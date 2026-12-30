@@ -361,9 +361,9 @@ class SettingsActivity : AppCompatActivity() {
         val lg = tv("朗读语言", 14f, Pal.sub)
         lg.setPadding(0, dp(18), 0, dp(8))
         body.addView(lg)
-        for (start in Prefs.LANGS.indices step 3) {
+        for (start in 0 until minOf(5, Prefs.LANGS.size) step 5) {
             val line = LinearLayout(this)
-            for (i in start until minOf(start + 3, Prefs.LANGS.size)) {
+            for (i in start until minOf(start + 5, minOf(5, Prefs.LANGS.size))) {
                 val c = pill(Prefs.LANGS[i], Prefs.lang == i) {
                     if (Prefs.lang != i) {
                         Prefs.lang = i

@@ -306,10 +306,10 @@ object SettingsUi {
         chips.orientation = LinearLayout.VERTICAL
         fun renderLang() {
             chips.removeAllViews()
-            for (start in Prefs.LANGS.indices step 3) {
+            for (start in 0 until minOf(5, Prefs.LANGS.size) step 5) {
                 val line = LinearLayout(act)
                 line.orientation = LinearLayout.HORIZONTAL
-                for (i in start until minOf(start + 3, Prefs.LANGS.size)) {
+                for (i in start until minOf(start + 5, minOf(5, Prefs.LANGS.size))) {
                     val c = pill(act, Prefs.LANGS[i], Prefs.lang == i) {
                         if (Prefs.lang != i) {
                             Prefs.lang = i

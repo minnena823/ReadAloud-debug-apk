@@ -327,7 +327,7 @@ object ExportUi {
 
     fun show(act: AppCompatActivity, b: Book) {
         if (b.type == "comic") {
-            Toast.makeText(act, "漫画/图片书暂不支持导出", Toast.LENGTH_SHORT).show()
+            ComicExport.show(act, b)
             return
         }
         val items = arrayOf("导出 TXT", "导出 Markdown", "导出长图(选一章)", "导出 EPUB", "导出 PDF", "导出 Word(docx)")

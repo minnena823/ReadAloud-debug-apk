@@ -1118,9 +1118,7 @@ class ComicActivity : AppCompatActivity() {
                 }
             } catch (e: Throwable) {
             }
-            runOnUiThread {
-                Toast.makeText(this, if (n > 0) "已导出 $n 张图片到 下载/书叶集" else "导出失败", Toast.LENGTH_LONG).show()
-            }
+            runOnUiThread { ExportUi.showDone(this, if (n > 0) "已导出 $n 张图片到 下载/书叶集" else "导出失败", false) }
         }.start()
     }
 

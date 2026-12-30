@@ -436,43 +436,77 @@ object EpubStyles {
         return out
     }
 
+    private val docs = LinkedHashMap<String, Pair<List<String>, List<List<IntArray>>>>()
+
+    private fun rich(z: ZipFile, path: String, key: String): Pair<List<String>, List<List<IntArray>>> {
+        synchronized(docs) {
+            docs[key + "|" + path]?.let { return it }
+        }
+        val html = read(z, path) ?: ""
+        val classes = HashMap<String, Int>()
+        for (m in Regex("(?is)<style\\b[^>]*>(.*?)</style>").findAll(html)) classes.putAll(RichText.parseCss(m.groupValues[1]))
+        val dir = path.substringBeforeLast('/', "")
+        for (m in Regex("(?i)<link\\b[^>]*>").findAll(html)) {
+            if (!attr(m.value, "rel").lowercase().contains("stylesheet")) continue
+            val href = attr(m.value, "href")
+            if (href.isEmpty()) continue
+            val cp = norm((if (dir.isEmpty()) "" else "$dir/") + Uri.decode(href.substringBefore('#')))
+            read(z, cp)?.let { classes.putAll(RichText.parseCss(it)) }
+        }
+        val r = RichText.htmlToRich(html, classes)
+        synchronized(docs) {
+            if (docs.size > 16) docs.remove(docs.keys.first())
+            docs[key + "|" + path] = r
+        }
+        return r
+    }
+
+    private fun hasStyle(l: List<List<IntArray>>) = l.any { it.isNotEmpty() }
+
     fun get(book: Book, ch: Int, paras: List<String>): List<List<IntArray>>? {
-        if (book.type != "epub") return null
-        val key = book.id + "#" + ch
+        if (book.type != "epub" || paras.isEmpty()) return null
+        val key = book.id + "#" + ch + "#" + paras.size + "#" + paras[0].hashCode() + "#" + paras[paras.size - 1].hashCode()
         synchronized(cache) {
             if (cache.containsKey(key)) return cache[key]
         }
         var res: List<List<IntArray>>? = null
+        var bestHits = 0
+        var anyStyled = false
         try {
             ZipFile(Store.fileOf(book)).use { z ->
                 val paths = spine(z)
-                val path = paths.getOrNull(ch)
-                if (path != null) {
-                    val html = read(z, path) ?: ""
-                    val classes = HashMap<String, Int>()
-                    for (m in Regex("(?is)<style\\b[^>]*>(.*?)</style>").findAll(html)) classes.putAll(RichText.parseCss(m.groupValues[1]))
-                    val dir = path.substringBeforeLast('/', "")
-                    for (m in Regex("(?i)<link\\b[^>]*>").findAll(html)) {
-                        if (!attr(m.value, "rel").lowercase().contains("stylesheet")) continue
-                        val href = attr(m.value, "href")
-                        if (href.isEmpty()) continue
-                        val cp = norm((if (dir.isEmpty()) "" else "$dir/") + Uri.decode(href.substringBefore('#')))
-                        read(z, cp)?.let { classes.putAll(RichText.parseCss(it)) }
+                val order = ArrayList<Int>()
+                if (ch in paths.indices) order.add(ch)
+                for (d in 1..3) {
+                    if (ch - d in paths.indices) order.add(ch - d)
+                    if (ch + d in paths.indices) order.add(ch + d)
+                }
+                val need = maxOf(1, (paras.size * 6 + 9) / 10)
+                for (i in order) {
+                    val (plain, spans) = rich(z, paths[i], book.id)
+                    if (plain.isEmpty()) continue
+                    if (hasStyle(spans)) anyStyled = true
+                    if (!hasStyle(spans)) {
+                        if (plain == paras) {
+                            res = spans
+                            break
+                        }
+                        continue
                     }
-                    val (plain, spans) = RichText.htmlToRich(html, classes)
-                    if (plain == paras) res = spans
-                    else {
-                        val al = align(paras, plain, spans)
+                    val (al, hits) = if (plain == paras) Pair(spans, paras.size) else align(paras, plain, spans)
+                    if (hits > bestHits) {
+                        bestHits = hits
                         res = al
-                        if (al == null || al.all { it.isEmpty() }) diag(book, ch, paras, plain)
                     }
+                    if (hits >= need) break
                 }
             }
         } catch (e: Throwable) {
             res = null
         }
+        if (res == null && anyStyled) diag(book, ch, paras)
         synchronized(cache) {
-            if (cache.size > 8) cache.remove(cache.keys.first())
+            if (cache.size > 12) cache.remove(cache.keys.first())
             cache[key] = res
         }
         return res
@@ -480,18 +514,13 @@ object EpubStyles {
 
     private val reported = HashSet<String>()
 
-    private fun diag(book: Book, ch: Int, paras: List<String>, plain: List<String>) {
+    private fun diag(book: Book, ch: Int, paras: List<String>) {
         try {
-            val key = book.id
             synchronized(reported) {
-                if (!reported.add(key)) return
+                if (!reported.add(book.id)) return
             }
-            var k = 0
-            while (k < paras.size && k < plain.size && paras[k] == plain[k]) k++
-            val a = paras.getOrNull(k)?.take(40) ?: "(无)"
-            val b = plain.getOrNull(k)?.take(40) ?: "(无)"
             Voices.appCtx?.let {
-                Voices.recordError(it, "文字样式没有匹配上", "书:" + book.title + " 章:" + ch + "\n阅读段落数 " + paras.size + ",样式解析段落数 " + plain.size + "\n第 " + k + " 段 阅读:" + a + "\n第 " + k + " 段 样式:" + b)
+                Voices.recordError(it, "文字样式没有匹配上", "书:" + book.title + " 章:" + ch + "\n段落数 " + paras.size + "\n首段:" + paras[0].take(40))
             }
         } catch (e: Throwable) {
         }
@@ -503,7 +532,7 @@ object EpubStyles {
         return out
     }
 
-    private fun align(paras: List<String>, plain: List<String>, spans: List<List<IntArray>>): List<List<IntArray>>? {
+    private fun align(paras: List<String>, plain: List<String>, spans: List<List<IntArray>>): Pair<List<List<IntArray>>, Int> {
         val out = ArrayList<List<IntArray>>()
         var ptr = 0
         var hit = 0
@@ -512,7 +541,7 @@ object EpubStyles {
             val qs = String(CharArray(qn.size) { q[qn[it]] })
             var found = -1
             var j = ptr
-            while (j < plain.size && j < ptr + 6) {
+            while (j < plain.size && j < ptr + 8) {
                 val pn = nonWs(plain[j])
                 if (pn.size == qn.size && String(CharArray(pn.size) { plain[j][pn[it]] }) == qs) {
                     found = j
@@ -539,6 +568,6 @@ object EpubStyles {
             ptr = found + 1
             hit++
         }
-        return if (hit == 0) null else out
+        return Pair(out, hit)
     }
 }
