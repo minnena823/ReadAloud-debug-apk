@@ -407,6 +407,17 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
     }
 
     fun loadChapter(c: Int, p: Int, s: Int = 0) {
+        if (sleepChapter >= 0 && c != sleepChapter && playing) {
+            sleepChapter = -1
+            handler.post {
+                if (playing) pause()
+                Toast.makeText(this, "定时关闭:本章已播完", Toast.LENGTH_LONG).show()
+            }
+        }
+        loadChapterInner(c, p, s)
+    }
+
+    private fun loadChapterInner(c: Int, p: Int, s: Int) {
         val ct = content ?: return
         chapter = c
         paras = try {
@@ -1025,13 +1036,52 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         afterMove()
     }
 
+    var sleepChapter = -1
+        private set
+    var sleepEndAt = 0L
+        private set
+    var sleepMinutes = 0
+        private set
+    private var sleepRunnable: Runnable? = null
+
+    fun cancelSleep() {
+        sleepRunnable?.let { handler.removeCallbacks(it) }
+        sleepRunnable = null
+        sleepEndAt = 0L
+        sleepMinutes = 0
+        sleepChapter = -1
+    }
+
+    fun setSleepMinutes(min: Int) {
+        cancelSleep()
+        if (min <= 0) return
+        sleepMinutes = min
+        sleepEndAt = SystemClock.elapsedRealtime() + min * 60000L
+        val r = Runnable {
+            sleepEndAt = 0L
+            sleepMinutes = 0
+            sleepRunnable = null
+            if (playing) pause()
+            Toast.makeText(this, "定时关闭:已暂停朗读", Toast.LENGTH_LONG).show()
+        }
+        sleepRunnable = r
+        handler.postDelayed(r, min * 60000L)
+    }
+
+    fun setSleepChapterEnd() {
+        cancelSleep()
+        sleepChapter = chapter
+    }
+
     fun gotoChapter(i: Int) {
+        sleepChapter = -1
         val c = content ?: return
         loadChapter(i.coerceIn(0, c.count - 1), 0)
         afterMove()
     }
 
     fun jump(ch: Int, p: Int) {
+        sleepChapter = -1
         val c = content ?: return
         loadChapter(ch.coerceIn(0, c.count - 1), p)
         afterMove()
@@ -1119,6 +1169,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         } catch (e: Throwable) {
         }
         instance = null
+        cancelSleep()
         flushListen()
         gen++
         saveProgress()

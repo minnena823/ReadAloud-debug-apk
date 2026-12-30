@@ -19,6 +19,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 
 class SettingsActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(FontGuard.wrap(newBase))
+    }
+
     private lateinit var root: LinearLayout
     private lateinit var titleTv: TextView
     private lateinit var body: LinearLayout
@@ -280,6 +284,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         body.addView(ft)
         body.addView(switchRow("段首缩进", Prefs.indent) { on -> Prefs.indent = on })
+        body.addView(switchRow("显示文字样式(粗体、斜体、下划线、删除线、标题)", SettingsHub.textStyles(this)) { on -> SettingsHub.setTextStyles(this, on) })
         body.addView(tv("导入自定义字体请在阅读页内的设置面板里操作。", 12f, Pal.sub).also { it.setPadding(0, dp(12), 0, 0) })
         val modes = arrayOf("竖向连续", "左→右翻页", "右→左翻页")
         val zooms = intArrayOf(100, 125, 150, 200, 250, 300)

@@ -111,7 +111,7 @@ class MinePage(
             "1.9"
         }
         c2.addView(row("关于", "版本 $ver") {
-            AlertDialog.Builder(act).setTitle("关于").setMessage("版本 $ver").setPositiveButton("好", null).show()
+            act.startActivity(android.content.Intent(act, AboutActivity::class.java))
         })
         box.addView(c2)
     }

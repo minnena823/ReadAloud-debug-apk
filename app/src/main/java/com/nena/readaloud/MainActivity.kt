@@ -36,6 +36,10 @@ import java.util.Locale
 import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(FontGuard.wrap(newBase))
+    }
+
     sealed class Row {
         class F(val folder: Folder, val count: Int) : Row()
         class B(val book: Book) : Row()
@@ -1226,10 +1230,10 @@ class MainActivity : AppCompatActivity() {
         val pm = PopupMenu(this, anchor)
         if (page == 0) {
             pm.menu.add(0, 1, 0, "切换视图")
-            pm.menu.add(0, 2, 1, "导入文档")
-            pm.menu.add(0, 3, 2, "扫描文件夹(文档)")
-            pm.menu.add(0, 6, 3, "图片转漫画并导入")
-            pm.menu.add(0, 7, 4, "文件夹转漫画并导入")
+            pm.menu.add(0, 2, 1, "导入文件")
+            pm.menu.add(0, 3, 2, "扫描文件夹")
+            pm.menu.add(0, 6, 3, "图片转格式导入")
+            pm.menu.add(0, 7, 4, "图片文件夹转格式导入")
             pm.menu.add(0, 4, 5, "新建文件夹")
         } else {
             pm.menu.add(0, 5, 0, "新建书单")
@@ -1851,7 +1855,7 @@ class MainActivity : AppCompatActivity() {
                 rebuild()
                 Toast.makeText(
                     this,
-                    "已导入 $n 本" + (if (skipped > 0) ",$skipped 个不支持或失败(仅支持 epub / txt)" else ""),
+                    "已导入 $n 本" + (if (skipped > 0) ",$skipped 个无法读取(可读取:EPUB、TXT、PDF、MOBI、AZW3、HTML、Markdown、Word docx)" else ""),
                     Toast.LENGTH_LONG
                 ).show()
                 if (openFirst && first != null) openBook(first, -1, -1)
@@ -1882,7 +1886,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showScanResult(found: List<DocumentFile>) {
         if (found.isEmpty()) {
-            Toast.makeText(this, "没有找到 epub / txt 文件", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "没有找到可读取的文件(EPUB、TXT、PDF、MOBI、AZW3、HTML、Markdown、Word docx)", Toast.LENGTH_LONG).show()
             return
         }
         val labels = Array(found.size) { (found[it].name ?: "?") + " (" + (found[it].length() / 1024) + " KB)" }

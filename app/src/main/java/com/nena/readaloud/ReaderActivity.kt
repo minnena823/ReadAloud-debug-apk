@@ -59,6 +59,10 @@ import java.util.UUID
 import kotlin.math.abs
 
 class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(FontGuard.wrap(newBase))
+    }
+
     private lateinit var book: Book
     private var content: BookContent? = null
     private var svc: SpeakService? = null
@@ -206,6 +210,27 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         return sb.toString()
     }
 
+    private fun applyRich(b: SpannableStringBuilder, base: Int, sp: IntArray) {
+        val a = base + sp[0]
+        val e = base + sp[1]
+        val f = sp[2]
+        if (a < 0 || e > b.length || e <= a) return
+        val fl = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        val lvl = (f shr 8) and 7
+        val bold = (f and 1 != 0) || lvl in 1..6
+        val ital = f and 2 != 0
+        if (bold && ital) b.setSpan(android.text.style.StyleSpan(Typeface.BOLD_ITALIC), a, e, fl)
+        else if (bold) b.setSpan(android.text.style.StyleSpan(Typeface.BOLD), a, e, fl)
+        else if (ital) b.setSpan(android.text.style.StyleSpan(Typeface.ITALIC), a, e, fl)
+        if (f and 4 != 0) b.setSpan(android.text.style.UnderlineSpan(), a, e, fl)
+        if (f and 8 != 0) b.setSpan(android.text.style.StrikethroughSpan(), a, e, fl)
+        if (f and 16 != 0) {
+            b.setSpan(android.text.style.TypefaceSpan("monospace"), a, e, fl)
+            b.setSpan(BackgroundColorSpan(0x22808080), a, e, fl)
+        }
+        if (lvl in 1..6) b.setSpan(RelativeSizeSpan(floatArrayOf(1f, 1.6f, 1.4f, 1.25f, 1.12f, 1.05f, 1f)[lvl]), a, e, fl)
+    }
+
     private fun buildText() {
         val pr = paras()
         val ind = indentStr()
@@ -213,11 +238,18 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         ps = IntArray(pr.size)
         ds = IntArray(pr.size)
         var plain = 0
+        val stylesOn = getSharedPreferences("settings_hub", MODE_PRIVATE).getBoolean("text_styles", true)
+        val st = if (stylesOn) try {
+            EpubStyles.get(book, svc?.chapter ?: 0, pr)
+        } catch (e: Throwable) {
+            null
+        } else null
         for ((i, p) in pr.withIndex()) {
             ps[i] = plain
             b.append(ind)
             ds[i] = b.length
             b.append(p)
+            st?.getOrNull(i)?.let { for (sp in it) applyRich(b, ds[i], sp) }
             b.append('\n')
             val gs = b.length
             b.append('\n')

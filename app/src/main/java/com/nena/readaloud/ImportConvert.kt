@@ -8,7 +8,7 @@ import java.io.File
 class RawBook(val title: String, val author: String, val chapters: List<Pair<String, List<String>>>, val cover: ByteArray?)
 
 object ImportConvert {
-    private val NEW_EXT = setOf("mobi", "azw3", "azw", "prc", "pdf", "html", "htm", "xhtml", "md", "markdown")
+    private val NEW_EXT = setOf("mobi", "azw3", "azw", "prc", "pdf", "html", "htm", "xhtml", "md", "markdown", "docx")
 
     fun supported(name: String): Boolean {
         val n = name.lowercase()
@@ -58,6 +58,7 @@ object ImportConvert {
                 } catch (e: ScannedPdfException) {
                     return ComicImport.renderPdf(ctx, bytesFile, base, folderId)
                 }
+                "docx" -> DocxReader.read(bytesFile, base)
                 "md", "markdown" -> readMd(bytesFile.readBytes(), base)
                 else -> readHtml(bytesFile.readBytes(), base)
             }
@@ -80,17 +81,17 @@ object ImportConvert {
         val ms = re.findAll(html).toList()
         val out = ArrayList<Pair<String, List<String>>>()
         if (ms.isEmpty()) {
-            val ps = htmlToParagraphs(html)
+            val ps = RichText.htmlToMarked(html)
             if (ps.isNotEmpty()) out.add(Pair(fallbackTitle, ps))
             return out
         }
         val first = html.substring(0, ms[0].range.first)
-        val pre = htmlToParagraphs(first)
+        val pre = RichText.htmlToMarked(first)
         if (pre.isNotEmpty()) out.add(Pair(fallbackTitle, pre))
         for ((i, m) in ms.withIndex()) {
             val end = if (i + 1 < ms.size) ms[i + 1].range.first else html.length
             val title = cleanText(m.groupValues[1]).ifEmpty { "第" + (i + 1) + "章" }
-            val ps = htmlToParagraphs(html.substring(m.range.last + 1, end))
+            val ps = RichText.htmlToMarked(html.substring(m.range.last + 1, end))
             if (ps.isNotEmpty()) out.add(Pair(title, ps))
         }
         return out
@@ -103,17 +104,7 @@ object ImportConvert {
         return RawBook(title, "", splitHtmlByHeadings(html, title), null)
     }
 
-    private fun mdInline(s: String): String {
-        var t = s
-        t = t.replace(Regex("!\\[[^\\]]*]\\([^)]*\\)"), "")
-        t = t.replace(Regex("\\[([^\\]]*)]\\([^)]*\\)"), "$1")
-        t = t.replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
-        t = t.replace(Regex("(?<![*\\w])[*_]([^*_]+)[*_](?![*\\w])"), "$1")
-        t = t.replace("`", "")
-        t = t.replace(Regex("^\\s*>+\\s?"), "")
-        t = t.replace(Regex("^\\s*([-*+]|\\d+\\.)\\s+"), "· ")
-        return t.trim()
-    }
+    private fun mdInline(s: String): String = RichText.mdLine(s)
 
     fun readMd(bytes: ByteArray, base: String): RawBook {
         val text = TextDecode.decode(bytes).replace("\r\n", "\n").replace('\r', '\n')
@@ -134,7 +125,7 @@ object ImportConvert {
             }
             val h = Regex("^(#{1,3})\\s+(.*)$").find(line.trim())
             if (h != null && !inCode) {
-                val t = mdInline(h.groupValues[2]).ifEmpty { "第" + (chapters.size + 1) + "章" }
+                val t = RichText.strip(mdInline(h.groupValues[2])).ifEmpty { "第" + (chapters.size + 1) + "章" }
                 if (first && h.groupValues[1] == "#") {
                     title = t
                     curTitle = t
@@ -146,8 +137,8 @@ object ImportConvert {
                 first = false
                 continue
             }
-            val s = if (inCode) line.trim() else mdInline(line)
-            if (s.isNotEmpty() && !s.matches(Regex("^[-*_]{3,}$"))) cur.add(s)
+            val s = if (inCode) (RichText.C_ON.toString() + line.trimEnd() + RichText.C_OFF) else mdInline(line)
+            if (RichText.strip(s).isNotBlank() && !RichText.strip(s).matches(Regex("^[-*_]{3,}$"))) cur.add(s)
         }
         flush()
         return RawBook(title, "", chapters, null)
@@ -343,14 +334,14 @@ object MobiReader {
         val ms = re.findAll(html).toList()
         val out = ArrayList<Pair<String, List<String>>>()
         if (ms.isEmpty()) {
-            val ps = htmlToParagraphs(html)
+            val ps = RichText.htmlToMarked(html)
             if (ps.isNotEmpty()) {
                 counter++
                 out.add(Pair(ps.first().take(24).let { if (ps.first().length <= 24) it else "第 $counter 节" }, ps))
             }
             return out
         }
-        val pre = htmlToParagraphs(html.substring(0, ms[0].range.first))
+        val pre = RichText.htmlToMarked(html.substring(0, ms[0].range.first))
         if (pre.isNotEmpty()) {
             counter++
             out.add(Pair("第 $counter 节", pre))
@@ -358,7 +349,7 @@ object MobiReader {
         for ((i, m) in ms.withIndex()) {
             val end = if (i + 1 < ms.size) ms[i + 1].range.first else html.length
             val t = cleanText(m.groupValues[1]).ifEmpty { fallback }
-            val ps = htmlToParagraphs(html.substring(m.range.last + 1, end))
+            val ps = RichText.htmlToMarked(html.substring(m.range.last + 1, end))
             if (ps.isNotEmpty()) out.add(Pair(t, ps))
         }
         return out

@@ -18,6 +18,10 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.tabs.TabLayout
 
 class VoiceActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(FontGuard.wrap(newBase))
+    }
+
     private lateinit var box: LinearLayout
     private lateinit var root: LinearLayout
     private lateinit var titleBar: LinearLayout
@@ -430,20 +434,45 @@ class VoiceActivity : AppCompatActivity() {
     }
 
     private fun onlineDialog() {
+        val kinds = arrayOf("azure", "openai", "volc", "voicevox", "vitsapi", "sovits")
+        val names = arrayOf(
+            "Azure 语音服务(有每月免费额度)",
+            "OpenAI 兼容接口(OpenAI 或自建服务)",
+            "火山引擎 / 豆包语音(官方接口,需要账号)",
+            "VOICEVOX(自己电脑或服务器上运行的引擎,日语)",
+            "vits-simple-api(自建服务,可接 VITS / Bert-VITS2 / GPT-SoVITS)",
+            "GPT-SoVITS 接口(自建服务,api_v2)"
+        )
         AlertDialog.Builder(this).setTitle("添加在线音库")
-            .setItems(arrayOf("Azure 语音服务(有每月免费额度)", "OpenAI 兼容接口(OpenAI 或自建服务)")) { _, w -> onlineForm(w == 0) }
+            .setItems(names) { _, w -> onlineForm(kinds[w]) }
             .setNegativeButton("取消", null).show()
     }
 
-    private fun onlineForm(azure: Boolean) {
+    private class Fld(val key: String, val label: String, val def: String, val required: Boolean = false)
+
+    private fun onlineForm(kind: String) {
         val k = cur
-        val defVoice = if (azure) {
-            when (k) {
-                "ja" -> "ja-JP-NanamiNeural"
-                "zh" -> "zh-CN-XiaoxiaoNeural"
-                else -> "en-US-JennyNeural"
-            }
-        } else "alloy"
+        val azVoice = when (k) {
+            "ja" -> "ja-JP-NanamiNeural"
+            "zh" -> "zh-CN-XiaoxiaoNeural"
+            else -> "en-US-JennyNeural"
+        }
+        val title = when (kind) {
+            "azure" -> "Azure"
+            "openai" -> "在线"
+            "volc" -> "火山引擎"
+            "voicevox" -> "VOICEVOX"
+            "vitsapi" -> "vits-simple-api"
+            else -> "GPT-SoVITS"
+        }
+        val fields = when (kind) {
+            "azure" -> listOf(Fld("endpoint", "区域(如 japaneast、eastasia)", "japaneast", true), Fld("key", "密钥", "", true), Fld("voice", "声音名", azVoice))
+            "openai" -> listOf(Fld("endpoint", "接口地址", "https://api.openai.com/v1", true), Fld("key", "密钥", "", true), Fld("model", "模型", "tts-1"), Fld("voice", "声音名", "alloy"))
+            "volc" -> listOf(Fld("endpoint", "AppID", "", true), Fld("key", "Access Token", "", true), Fld("model", "业务集群", "volcano_tts"), Fld("voice", "音色(voice_type)", "BV001_streaming"))
+            "voicevox" -> listOf(Fld("endpoint", "服务地址(电脑的局域网 IP)", "http://192.168.1.2:50021", true), Fld("voice", "说话人编号(speaker)", "1"))
+            "vitsapi" -> listOf(Fld("endpoint", "服务地址", "http://192.168.1.2:23456", true), Fld("model", "接口类型(vits / bert-vits2 / gpt-sovits)", "vits"), Fld("voice", "说话人编号(id)", "0"))
+            else -> listOf(Fld("endpoint", "服务地址", "http://192.168.1.2:9880", true), Fld("voice", "参考音频路径(在服务器上的路径)", "", true), Fld("model", "参考音频里说的文字", ""), Fld("refLang", "参考音频语言(zh / ja / en)", k))
+        }
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         fun add(label: String, def: String): android.widget.EditText {
@@ -454,27 +483,23 @@ class VoiceActivity : AppCompatActivity() {
             box.addView(e)
             return e
         }
-        val name = add("名称", if (azure) "Azure " + langNames[k] else "在线 " + langNames[k])
-        val ep = if (azure) add("区域(如 japaneast、eastasia)", "japaneast") else add("接口地址", "https://api.openai.com/v1")
-        val key = add("密钥", "")
-        val model = if (azure) null else add("模型", "tts-1")
-        val voice = add("声音名", defVoice)
+        val name = add("名称", title + " " + langNames[k])
+        val edits = fields.map { add(it.label, it.def) }
         val sv = android.widget.ScrollView(this)
         sv.addView(box)
         AlertDialog.Builder(this).setTitle("添加" + langNames[k] + "在线音库").setView(Dialogs.wrap(this, sv))
             .setPositiveButton("保存") { _, _ ->
-                if (key.text.toString().isBlank() || ep.text.toString().isBlank()) {
-                    Toast.makeText(this, "区域/地址和密钥不能为空", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
+                for ((n, f) in fields.withIndex()) {
+                    if (f.required && edits[n].text.toString().isBlank()) {
+                        Toast.makeText(this, "「" + f.label + "」不能为空", Toast.LENGTH_SHORT).show()
+                        return@setPositiveButton
+                    }
                 }
                 val o = org.json.JSONObject()
                 o.put("id", "online:" + java.util.UUID.randomUUID().toString())
                 o.put("name", name.text.toString().trim().ifEmpty { "在线音库" })
-                o.put("kind", if (azure) "azure" else "openai")
-                o.put("endpoint", ep.text.toString().trim())
-                o.put("key", key.text.toString().trim())
-                o.put("voice", voice.text.toString().trim())
-                o.put("model", model?.text?.toString()?.trim() ?: "")
+                o.put("kind", kind)
+                for ((n, f) in fields.withIndex()) o.put(f.key, edits[n].text.toString().trim())
                 o.put("lang", k)
                 Voices.addOnline(this, o)
                 Toast.makeText(this, "已添加,在上方列表里点试听", Toast.LENGTH_LONG).show()

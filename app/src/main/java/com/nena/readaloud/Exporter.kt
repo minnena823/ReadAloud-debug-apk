@@ -68,7 +68,7 @@ object Exporter {
             nav.append("<li><a href=\"$id.xhtml\">${esc(c.first)}</a></li>")
             val body = StringBuilder()
             if (o.chapterTitle) body.append("<h1>").append(esc(c.first)).append("</h1>")
-            for (p in c.second) body.append("<p>").append(esc(p)).append("</p>")
+            for (p in c.second) body.append("<p>").append(RichText.toHtml(p)).append("</p>")
             add(
                 "OEBPS/$id.xhtml",
                 ("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/><link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/><title>" +
@@ -78,7 +78,7 @@ object Exporter {
         add(
             "OEBPS/style.css",
             ("body{line-height:" + o.lineHeight + ";font-family:" + (if (o.serif) "serif" else "sans-serif") + ";}p{margin:0 0 0.6em 0;text-indent:" +
-                (if (o.indent) "2em" else "0") + ";}h1{text-align:center;font-size:1.4em;margin:1em 0;}").toByteArray()
+                (if (o.indent) "2em" else "0") + ";}h1{text-align:center;font-size:1.4em;margin:1em 0;}code{font-family:monospace;}").toByteArray()
         )
         if (hasCover) add("OEBPS/cover.jpg", b.cover!!)
         add(
@@ -106,12 +106,19 @@ object Exporter {
         return bo.toByteArray()
     }
 
-    fun loadRaw(b: Book): RawBook {
+    fun loadRaw(b: Book, rich: Boolean = false): RawBook {
         val f = Store.fileOf(b)
         val c: BookContent = if (b.type == "epub") EpubContent(f) else TxtContent(f, b.title)
         try {
             val ch = ArrayList<Pair<String, List<String>>>()
-            for (i in 0 until c.count) ch.add(Pair(c.titles.getOrElse(i) { "第" + (i + 1) + "章" }, c.paragraphs(i)))
+            for (i in 0 until c.count) {
+                var ps = c.paragraphs(i)
+                if (rich) {
+                    val st = EpubStyles.get(b, i, ps)
+                    if (st != null) ps = ps.mapIndexed { k, p -> st.getOrNull(k)?.let { RichText.inject(p, it) } ?: p }
+                }
+                ch.add(Pair(c.titles.getOrElse(i) { "第" + (i + 1) + "章" }, ps))
+            }
             var cover: ByteArray? = null
             if (b.cover.isNotEmpty()) {
                 val cf = File(Store.coversDir, b.cover)
@@ -161,7 +168,7 @@ object Exporter {
         if (r.author.isNotEmpty()) sb.append("> ").append(r.author).append("\n\n")
         for (c in r.chapters) {
             sb.append("## ").append(c.first).append("\n\n")
-            for (p in c.second) sb.append(p).append("\n\n")
+            for (p in c.second) sb.append(RichText.toMd(p)).append("\n\n")
         }
         return sb.toString()
     }
@@ -323,25 +330,26 @@ object ExportUi {
             Toast.makeText(act, "漫画/图片书暂不支持导出", Toast.LENGTH_SHORT).show()
             return
         }
-        val items = arrayOf("导出 TXT", "导出 Markdown", "导出长图(选一章)", "导出 EPUB", "导出 PDF")
+        val items = arrayOf("导出 TXT", "导出 Markdown", "导出长图(选一章)", "导出 EPUB", "导出 PDF", "导出 Word(docx)")
         AlertDialog.Builder(act).setTitle("导出《" + b.title + "》").setItems(items) { _, w ->
             when (w) {
                 0 -> run(act, "正在导出 TXT…") { r -> msg(Exporter.saveFile(act, safe(b.title) + ".txt", "text/plain", Exporter.toTxt(r).toByteArray())) }.invoke(b)
-                1 -> run(act, "正在导出 Markdown…") { r -> msg(Exporter.saveFile(act, safe(b.title) + ".md", "text/markdown", Exporter.toMd(r).toByteArray())) }.invoke(b)
+                1 -> run(act, "正在导出 Markdown…", true) { r -> msg(Exporter.saveFile(act, safe(b.title) + ".md", "text/markdown", Exporter.toMd(r).toByteArray())) }.invoke(b)
                 2 -> pickChapter(act, b)
                 3 -> epubDialog(act, b)
-                else -> pdfDialog(act, b)
+                4 -> pdfDialog(act, b)
+                else -> run(act, "正在导出 Word…", true) { r -> msg(Exporter.saveFile(act, safe(b.title) + ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", DocxWriter.build(r))) }.invoke(b)
             }
         }.setNegativeButton("取消", null).show()
     }
 
     private fun msg(path: String?): String = if (path == null) "导出失败" else "已导出到 $path"
 
-    private fun run(act: AppCompatActivity, start: String, job: (RawBook) -> String): (Book) -> Unit = { b ->
+    private fun run(act: AppCompatActivity, start: String, rich: Boolean = false, job: (RawBook) -> String): (Book) -> Unit = { b ->
         Toast.makeText(act, start, Toast.LENGTH_SHORT).show()
         Thread {
             val res = try {
-                job(Exporter.loadRaw(b))
+                job(Exporter.loadRaw(b, rich))
             } catch (e: Throwable) {
                 "导出失败:" + (e.message ?: e.javaClass.simpleName)
             }
@@ -412,7 +420,7 @@ object ExportUi {
                     sels[0].selectedItemPosition == 0, sels[1].selectedItemPosition == 0, sels[2].selectedItemPosition == 0,
                     lh[sels[3].selectedItemPosition], sels[4].selectedItemPosition == 1, sels[5].selectedItemPosition == 0
                 )
-                run(act, "正在导出 EPUB…") { r ->
+                run(act, "正在导出 EPUB…", true) { r ->
                     msg(Exporter.saveFile(act, safe(b.title) + ".epub", "application/epub+zip", Exporter.buildEpub(r, o)))
                 }.invoke(b)
             }.show()

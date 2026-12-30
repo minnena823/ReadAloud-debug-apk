@@ -179,6 +179,10 @@ class BoxTag(val t: Bookmark, val xm: Int, val ym: Int)
 class PageHolder(val root: FrameLayout, val iv: ImageView, val ov: FrameLayout) : RecyclerView.ViewHolder(root)
 
 class ComicActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(FontGuard.wrap(newBase))
+    }
+
     private var book: Book? = null
     private var zip: ZipFile? = null
     private val names = ArrayList<String>()

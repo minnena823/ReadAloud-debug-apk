@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import android.widget.Toast
 import androidx.appcompat.widget.SwitchCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -202,6 +203,77 @@ object SettingsUi {
         present(dlg, box, false)
     }
 
+    private fun sleepBlock(act: AppCompatActivity): LinearLayout {
+        val box = LinearLayout(act)
+        box.orientation = LinearLayout.VERTICAL
+        val title = label(act, "定时关闭", 13f, Pal.sub)
+        title.setPadding(0, act.dp(14), 0, act.dp(8))
+        box.addView(title)
+        val area = LinearLayout(act)
+        area.orientation = LinearLayout.VERTICAL
+        box.addView(area)
+        val cap = label(act, "", 12f, Pal.sub)
+        cap.setPadding(0, 0, 0, act.dp(4))
+        box.addView(cap)
+        val names = arrayOf("不开启", "播完本章", "10 分钟", "20 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟", "自定义")
+        val mins = intArrayOf(0, -1, 10, 20, 30, 45, 60, 90, -2)
+        fun sel(): Int {
+            val s = SpeakService.instance ?: return 0
+            if (s.sleepChapter >= 0) return 1
+            if (s.sleepEndAt > 0L) {
+                val k = mins.indexOf(s.sleepMinutes)
+                return if (k >= 2) k else 8
+            }
+            return 0
+        }
+        fun render() {
+            area.removeAllViews()
+            val cur = sel()
+            val s = SpeakService.instance
+            cap.text = if (s != null && s.sleepEndAt > 0L) "还剩约 " + maxOf(1L, (s.sleepEndAt - android.os.SystemClock.elapsedRealtime()) / 60000L) + " 分钟后暂停" else if (cur == 1) "本章播完后暂停" else ""
+            for (start in names.indices step 3) {
+                val line = LinearLayout(act)
+                for (i in start until minOf(start + 3, names.size)) {
+                    val c = pill(act, names[i], cur == i) {
+                        val svc = SpeakService.instance
+                        if (svc == null) {
+                            Toast.makeText(act, "请先开始朗读再设置定时", Toast.LENGTH_SHORT).show()
+                        } else when (mins[i]) {
+                            0 -> {
+                                svc.cancelSleep()
+                                render()
+                            }
+                            -1 -> {
+                                svc.setSleepChapterEnd()
+                                render()
+                            }
+                            -2 -> Dialogs.input(act, "自定义时长(分钟)", "", "1 到 600") { t ->
+                                val n = t.trim().toIntOrNull()
+                                if (n != null && n in 1..600) {
+                                    svc.setSleepMinutes(n)
+                                    render()
+                                } else Toast.makeText(act, "请输入 1 到 600 之间的分钟数", Toast.LENGTH_SHORT).show()
+                            }
+                            else -> {
+                                svc.setSleepMinutes(mins[i])
+                                render()
+                            }
+                        }
+                    }
+                    c.maxLines = 1
+                    c.ellipsize = null
+                    val lp = LinearLayout.LayoutParams(0, -2, 1f)
+                    lp.rightMargin = act.dp(8)
+                    lp.bottomMargin = act.dp(8)
+                    line.addView(c, lp)
+                }
+                area.addView(line, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        render()
+        return box
+    }
+
     fun listen(act: AppCompatActivity) {
         val svc = SpeakService.instance
         val (dlg, box) = container(act)
@@ -273,6 +345,7 @@ object SettingsUi {
         renderLang()
         box.addView(chips)
 
+        box.addView(sleepBlock(act))
         box.addView(VoicePick.pauseBlock(act, Pal.accent, Pal.text, Pal.sub, Pal.card))
         box.addView(VoicePick.build(act, Pal.accent, Pal.text, Pal.sub, Pal.card))
         val row = LinearLayout(act)

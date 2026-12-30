@@ -100,6 +100,10 @@ class LockCoverView(ctx: Context) : View(ctx) {
 }
 
 class LockActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(FontGuard.wrap(newBase))
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var root: FrameLayout
     private lateinit var cover: LockCoverView

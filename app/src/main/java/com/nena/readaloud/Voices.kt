@@ -430,7 +430,14 @@ object Voices {
         val out = ArrayList<VoiceModel>()
         for (i in 0 until a.length()) {
             val o = a.getJSONObject(i)
-            val kind = if (o.optString("kind") == "azure") "Azure 语音服务" else "OpenAI 兼容接口"
+            val kind = when (o.optString("kind")) {
+                "azure" -> "Azure 语音服务"
+                "volc" -> "火山引擎"
+                "voicevox" -> "VOICEVOX"
+                "vitsapi" -> "vits-simple-api"
+                "sovits" -> "GPT-SoVITS"
+                else -> "OpenAI 兼容接口"
+            }
             out.add(
                 VoiceModel(
                     o.getString("id"), o.optString("name", "在线音库"), "online", listOf(o.optString("lang", "zh")), "在线",
