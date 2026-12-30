@@ -251,12 +251,13 @@ class LockActivity : Activity() {
         title.textSize = 22f
         title.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         title.maxLines = 2
+        title.setPadding(0, dp(8), 0, 0)
         title.ellipsize = android.text.TextUtils.TruncateAt.END
         sub = TextView(this)
         sub.setTextColor(0x99FFFFFF.toInt())
         sub.textSize = 14f
         sub.maxLines = 1
-        sub.setPadding(0, dp(6), 0, dp(18))
+        sub.setPadding(0, dp(6), 0, dp(34))
         col.addView(title, LinearLayout.LayoutParams(-1, -2))
         col.addView(sub, LinearLayout.LayoutParams(-1, -2))
 
@@ -268,11 +269,11 @@ class LockActivity : Activity() {
         rest.setBackgroundColor(0x40FFFFFF)
         bar.addView(fill, LinearLayout.LayoutParams(0, dp(2), 0f))
         bar.addView(rest, LinearLayout.LayoutParams(0, dp(2), 1f))
-        col.addView(bar, LinearLayout.LayoutParams(-1, dp(12)))
+        col.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).also { it.topMargin = dp(10) })
         progLabel = TextView(this)
         progLabel.setTextColor(0x80FFFFFF.toInt())
         progLabel.textSize = 11f
-        progLabel.setPadding(0, dp(4), 0, dp(10))
+        progLabel.setPadding(0, dp(8), 0, dp(22))
         col.addView(progLabel, LinearLayout.LayoutParams(-1, -2))
 
         val row = LinearLayout(this)

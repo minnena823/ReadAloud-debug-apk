@@ -273,10 +273,11 @@ object SettingsUi {
         renderLang()
         box.addView(chips)
 
+        box.addView(VoicePick.pauseBlock(act, Pal.accent, Pal.text, Pal.sub, Pal.card))
         box.addView(VoicePick.build(act, Pal.accent, Pal.text, Pal.sub, Pal.card))
         val row = LinearLayout(act)
         row.orientation = LinearLayout.HORIZONTAL
-        row.setPadding(0, act.dp(16), 0, 0)
+        row.setPadding(0, act.dp(2), 0, 0)
         val v1 = label(act, "设置语音库 ›", 14f, Pal.accent)
         v1.setOnClickListener {
             dlg.dismiss()

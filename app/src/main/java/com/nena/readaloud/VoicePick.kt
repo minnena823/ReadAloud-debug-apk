@@ -65,7 +65,7 @@ object VoicePick {
         val chips = LinearLayout(ctx)
         val info = LinearLayout(ctx)
         info.gravity = Gravity.CENTER_VERTICAL
-        info.setPadding(0, ctx.dp(4), 0, ctx.dp(4))
+        info.setPadding(0, ctx.dp(18), 0, ctx.dp(4))
         fun render() {
             chips.removeAllViews()
             for (i in keys.indices) {
@@ -111,6 +111,57 @@ object VoicePick {
         render()
         box.addView(chips)
         box.addView(info)
+        return box
+    }
+
+    private val pauseVals = floatArrayOf(0f, 0.6f, 1.0f, 1.4f, 1.8f)
+    private val pauseNames = arrayOf("无额外停顿", "较短", "标准", "较长", "很长")
+
+    fun pauseBlock(ctx: Context, accent: Int, text: Int, sub: Int, card: Int): LinearLayout {
+        val box = LinearLayout(ctx)
+        box.orientation = LinearLayout.VERTICAL
+        val title = TextView(ctx)
+        title.text = "停顿"
+        title.textSize = 13f
+        title.setTextColor(sub)
+        title.setPadding(0, ctx.dp(16), 0, ctx.dp(8))
+        box.addView(title)
+        val area = LinearLayout(ctx)
+        area.orientation = LinearLayout.VERTICAL
+        box.addView(area)
+        fun cur(): Int {
+            val c = Voices.pauseScale()
+            var best = 2
+            for (i in pauseVals.indices) if (Math.abs(pauseVals[i] - c) < Math.abs(pauseVals[best] - c)) best = i
+            return best
+        }
+        fun render() {
+            area.removeAllViews()
+            val sel = cur()
+            for (start in pauseNames.indices step 3) {
+                val line = LinearLayout(ctx)
+                for (i in start until minOf(start + 3, pauseNames.size)) {
+                    val t = TextView(ctx)
+                    t.text = pauseNames[i]
+                    t.textSize = 13f
+                    t.maxLines = 1
+                    t.gravity = Gravity.CENTER
+                    t.setPadding(ctx.dp(4), ctx.dp(8), ctx.dp(4), ctx.dp(8))
+                    t.setTextColor(if (i == sel) 0xFFFFFFFF.toInt() else text)
+                    t.background = Pal.round(if (i == sel) accent else card, ctx.dp(16).toFloat())
+                    t.setOnClickListener {
+                        Voices.setPauseScale(ctx, pauseVals[i])
+                        render()
+                    }
+                    val lp = LinearLayout.LayoutParams(0, -2, 1f)
+                    lp.rightMargin = ctx.dp(8)
+                    lp.bottomMargin = ctx.dp(8)
+                    line.addView(t, lp)
+                }
+                area.addView(line)
+            }
+        }
+        render()
         return box
     }
 }

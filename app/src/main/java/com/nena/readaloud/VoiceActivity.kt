@@ -282,11 +282,11 @@ class VoiceActivity : AppCompatActivity() {
         row.setPadding(0, dp(8), 0, 0)
         row.addView(link("下载地址前缀") { mirrorDialog() })
         row.addView(link("HuggingFace 地址(日语)") { hfDialog() })
-        row.addView(link("原生库诊断") { showNativeReport() })
         box.addView(row)
         box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
         box.addView(link("日语句尾拖长(piper-plus):" + tailNames[tailIdx()]) { tailDialog() })
         box.addView(link("报错记录") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "errors")) })
+        box.addView(link("原生库诊断") { showNativeReport() })
     }
 
     private fun attachDrag(row: View, list: LinearLayout) {

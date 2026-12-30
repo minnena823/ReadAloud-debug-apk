@@ -31,6 +31,12 @@ import androidx.recyclerview.widget.RecyclerView
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.zip.ZipFile
+import android.graphics.RectF
+import android.widget.ArrayAdapter
+import android.widget.ListView
+import android.widget.Button
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.tabs.TabLayout
 
 class ZoomFrame(ctx: Context) : FrameLayout(ctx) {
     var scale = 1f
@@ -165,22 +171,29 @@ class ComicActivity : AppCompatActivity() {
     private lateinit var bottom: LinearLayout
     private lateinit var seek: SeekBar
     private lateinit var pageTv: TextView
-    private lateinit var markTv: TextView
+    private lateinit var markBtn: ImageView
+    private lateinit var fab: ImageView
+    private lateinit var panel: LinearLayout
+    private lateinit var showItem: TextView
+    private lateinit var editBar: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
     private val exec = Executors.newFixedThreadPool(2)
     private var mode = 0
     private var showThoughts = true
     private var overlayOn = true
+    private var editing = false
     private var screenW = 1080
     private var lastSaved = -1
+    private val snapshot = HashMap<String, Triple<String, Int, Int>>()
+    private val newIds = HashSet<String>()
     private val cache = object : LruCache<Int, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 6).toInt()) {
         override fun sizeOf(k: Int, v: Bitmap): Int = v.byteCount / 1024
     }
-    private val modeNames = arrayOf("竖向连续(条漫)", "横向翻页 左→右", "横向翻页 右→左(日漫)")
-    private val zoomSteps = floatArrayOf(1f, 1.25f, 1.5f, 2f, 2.5f, 3f)
+    private val modeNames = arrayOf("竖向连续", "左→右翻页", "右→左翻页")
 
     private fun dp(x: Int): Int = (x * resources.displayMetrics.density + 0.5f).toInt()
     private fun sp() = getSharedPreferences("comic_" + book!!.id, MODE_PRIVATE)
+    private fun gsp() = getSharedPreferences("comic", MODE_PRIVATE)
 
     private fun pageLabel(i: Int): String {
         val n = names.getOrNull(i) ?: return "第" + (i + 1) + "页"
@@ -189,8 +202,9 @@ class ComicActivity : AppCompatActivity() {
     }
 
     private fun marks(): List<Bookmark> = Store.bookmarks.filter { it.bookId == book!!.id }
-    private fun bookmarksOf(): List<Bookmark> = marks().filter { it.memo.isEmpty() }.sortedBy { it.chapter }
-    private fun thoughtsOf(p: Int): List<Bookmark> = marks().filter { it.memo.isNotEmpty() && it.chapter == p }
+    private fun bookmarksOf(): List<Bookmark> = marks().filter { it.color != THOUGHT_COLOR }.sortedBy { it.chapter }
+    private fun allThoughts(): List<Bookmark> = marks().filter { it.color == THOUGHT_COLOR }.sortedBy { it.chapter }
+    private fun thoughtsOf(p: Int): List<Bookmark> = allThoughts().filter { it.chapter == p }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -212,8 +226,9 @@ class ComicActivity : AppCompatActivity() {
             finish()
             return
         }
+        for (m in Store.bookmarks) if (m.bookId == b.id && m.memo.isNotEmpty() && m.color != THOUGHT_COLOR) m.color = THOUGHT_COLOR
         val s = sp()
-        mode = s.getInt("mode", getSharedPreferences("comic", MODE_PRIVATE).getInt("mode", 0))
+        mode = s.getInt("mode", gsp().getInt("mode", 0))
         showThoughts = s.getBoolean("thoughts", true)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
@@ -229,14 +244,9 @@ class ComicActivity : AppCompatActivity() {
 
         top = LinearLayout(this)
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setBackgroundColor(0xCC000000.toInt())
-        top.setPadding(dp(4), dp(28), dp(8), dp(8))
-        val back = ImageView(this)
-        back.setImageResource(R.drawable.ic_back)
-        back.setColorFilter(Color.WHITE)
-        back.setPadding(dp(10), dp(10), dp(10), dp(10))
-        back.setOnClickListener { finish() }
-        top.addView(back, LinearLayout.LayoutParams(dp(44), dp(44)))
+        top.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xE6000000.toInt(), 0x00000000))
+        top.setPadding(dp(4), dp(30), dp(6), dp(18))
+        top.addView(iconBtn(R.drawable.ic_back) { finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
         val tt = TextView(this)
         tt.text = b.title
         tt.setTextColor(Color.WHITE)
@@ -244,20 +254,46 @@ class ComicActivity : AppCompatActivity() {
         tt.maxLines = 1
         tt.ellipsize = android.text.TextUtils.TruncateAt.END
         top.addView(tt, LinearLayout.LayoutParams(0, -2, 1f))
-        markTv = barBtn("书签") { bookmarkDialog() }
-        top.addView(markTv)
-        top.addView(barBtn("想法") { thoughtDialog() })
-        top.addView(barBtn("设置") { settingsDialog() })
+        markBtn = iconBtn(R.drawable.ic_bookmark) { addBookmark() }
+        top.addView(markBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        top.addView(iconBtn(R.drawable.ic_pen) { panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE }, LinearLayout.LayoutParams(dp(44), dp(44)))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.visibility = View.GONE
+        panel.background = GradientDrawable().also {
+            it.setColor(0xE61C1C1E.toInt())
+            it.cornerRadius = dp(14).toFloat()
+        }
+        panel.setPadding(dp(4), dp(4), dp(4), dp(4))
+        showItem = panelItem("") {
+            showThoughts = !showThoughts
+            sp().edit().putBoolean("thoughts", showThoughts).apply()
+            panel.visibility = View.GONE
+            refreshBoxes()
+        }
+        panel.addView(showItem)
+        panel.addView(panelItem("输入想法") {
+            panel.visibility = View.GONE
+            inputDialog("输入想法", "写下这张图的想法", "", true) { text -> if (text.isNotEmpty()) newThought(text) }
+        })
+        panel.addView(panelItem("编辑想法") {
+            panel.visibility = View.GONE
+            enterEdit()
+        })
+        root.addView(panel, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).also {
+            it.topMargin = dp(84)
+            it.rightMargin = dp(12)
+        })
 
         bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.VERTICAL
-        bottom.setBackgroundColor(0xCC000000.toInt())
-        bottom.setPadding(dp(16), dp(10), dp(16), dp(20))
+        bottom.setBackgroundColor(0xB3000000.toInt())
+        bottom.setPadding(dp(18), dp(10), dp(76), dp(20))
         pageTv = TextView(this)
-        pageTv.setTextColor(Color.WHITE)
-        pageTv.textSize = 13f
-        pageTv.gravity = Gravity.CENTER
+        pageTv.setTextColor(0xCCFFFFFF.toInt())
+        pageTv.textSize = 12f
         bottom.addView(pageTv, LinearLayout.LayoutParams(-1, -2))
         seek = SeekBar(this)
         seek.max = maxOf(0, names.size - 1)
@@ -274,6 +310,26 @@ class ComicActivity : AppCompatActivity() {
         })
         bottom.addView(seek, LinearLayout.LayoutParams(-1, -2))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        fab = iconBtn(R.drawable.ic_tune) { settingsSheet() }
+        fab.setPadding(dp(12), dp(12), dp(12), dp(12))
+        fab.background = GradientDrawable().also {
+            it.shape = GradientDrawable.OVAL
+            it.setColor(0xE61C1C1E.toInt())
+        }
+        root.addView(fab, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END).also {
+            it.rightMargin = dp(16)
+            it.bottomMargin = dp(20)
+        })
+
+        editBar = LinearLayout(this)
+        editBar.visibility = View.GONE
+        editBar.addView(pillBtn("取消", false) { exitEdit(false) })
+        editBar.addView(pillBtn("保存", true) { exitEdit(true) }, LinearLayout.LayoutParams(-2, -2).also { it.leftMargin = dp(10) })
+        root.addView(editBar, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).also {
+            it.rightMargin = dp(16)
+            it.bottomMargin = dp(24)
+        })
         setContentView(root)
 
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -284,25 +340,56 @@ class ComicActivity : AppCompatActivity() {
         val want = intent.getIntExtra("page", -1)
         val start = (if (want >= 0) want else b.chapter).coerceIn(0, maxOf(0, names.size - 1))
         applyMode(start)
-        val z0 = s.getFloat("zoom", 1f)
+        val z0 = s.getFloat("zoom", gsp().getFloat("defZoom", 1f))
         zoom.post {
             if (z0 > 1.01f) zoom.setZoom(z0, zoom.width / 2f, zoom.height / 2f)
         }
+        refreshPanelText()
         setOverlay(true)
-        ui.postDelayed({ setOverlay(false) }, 2500)
+        ui.postDelayed({ if (!editing) setOverlay(false) }, 2500)
     }
 
-    private fun barBtn(t: String, click: () -> Unit): TextView {
-        val v = TextView(this)
-        v.text = t
-        v.textSize = 13f
-        v.setTextColor(Color.WHITE)
+    private fun iconBtn(res: Int, click: () -> Unit): ImageView {
+        val v = ImageView(this)
+        v.setImageResource(res)
+        v.setColorFilter(Color.WHITE)
         v.setPadding(dp(10), dp(10), dp(10), dp(10))
         v.setOnClickListener { click() }
         return v
     }
 
+    private fun panelItem(t: String, click: () -> Unit): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.textSize = 14f
+        v.setTextColor(Color.WHITE)
+        v.setPadding(dp(18), dp(11), dp(18), dp(11))
+        v.setOnClickListener { click() }
+        return v
+    }
+
+    private fun pillBtn(t: String, primary: Boolean, click: () -> Unit): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.textSize = 14f
+        v.gravity = Gravity.CENTER
+        v.setTextColor(if (primary) Color.WHITE else 0xFFDDDDDD.toInt())
+        v.setPadding(dp(22), dp(10), dp(22), dp(10))
+        v.background = GradientDrawable().also {
+            it.setColor(if (primary) 0xFF1F7A6D.toInt() else 0xE61C1C1E.toInt())
+            it.cornerRadius = dp(20).toFloat()
+        }
+        v.setOnClickListener { click() }
+        return v
+    }
+
+    private fun refreshPanelText() {
+        showItem.text = if (showThoughts) "关闭想法" else "显示想法"
+    }
+
     private fun onTap(x: Float) {
+        if (editing) return
+        panel.visibility = View.GONE
         val w = zoom.width.toFloat()
         if (mode != 0 && zoom.scale <= 1.02f && x < w * 0.28f) {
             step(if (mode == 2) 1 else -1)
@@ -315,8 +402,11 @@ class ComicActivity : AppCompatActivity() {
 
     private fun setOverlay(on: Boolean) {
         overlayOn = on
-        top.visibility = if (on) View.VISIBLE else View.GONE
-        bottom.visibility = if (on) View.VISIBLE else View.GONE
+        val v = if (on && !editing) View.VISIBLE else View.GONE
+        top.visibility = v
+        bottom.visibility = v
+        fab.visibility = v
+        if (!on) panel.visibility = View.GONE
     }
 
     private fun currentPage(): Int {
@@ -349,7 +439,7 @@ class ComicActivity : AppCompatActivity() {
         val p = currentPage()
         pageTv.text = pageLabel(p) + "  " + (p + 1) + " / " + names.size
         if (!seek.isPressed) seek.progress = p
-        markTv.setTextColor(if (bookmarksOf().any { it.chapter == p }) 0xFFFFC400.toInt() else Color.WHITE)
+        markBtn.setColorFilter(if (bookmarksOf().any { it.chapter == p }) 0xFFFFC400.toInt() else Color.WHITE)
         val b = book ?: return
         if (p != lastSaved) {
             lastSaved = p
@@ -358,150 +448,443 @@ class ComicActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- 书签 ----------
-    private fun input(title: String, init: String, ok: (String) -> Unit) {
+    private fun refreshBoxes() {
+        refreshPanelText()
+        rv.adapter?.notifyDataSetChanged()
+    }
+
+    // ---------- 输入框(与标题左右对齐) ----------
+    private fun inputDialog(title: String, hint: String, init: String, multi: Boolean, ok: (String) -> Unit) {
+        val box = FrameLayout(this)
+        box.setPadding(dp(24), dp(8), dp(24), 0)
         val et = EditText(this)
         et.setText(init)
         et.setSelection(init.length)
-        AlertDialog.Builder(this).setTitle(title).setView(et)
+        et.hint = hint
+        et.textSize = 15f
+        if (multi) {
+            et.minLines = 3
+            et.gravity = Gravity.TOP
+        } else {
+            et.setSingleLine()
+        }
+        box.addView(et, FrameLayout.LayoutParams(-1, -2))
+        AlertDialog.Builder(this).setTitle(title).setView(box)
             .setPositiveButton("确定") { _, _ -> ok(et.text.toString().trim()) }
             .setNegativeButton("取消", null).show()
     }
 
-    private fun bookmarkDialog() {
-        val list = bookmarksOf()
-        val labels = ArrayList<String>()
-        labels.add("＋ 在当前页(第" + (currentPage() + 1) + "页)添加书签")
-        for (m in list) labels.add(m.note + "  ·  第" + (m.chapter + 1) + "页")
-        val dlg = AlertDialog.Builder(this).setTitle("书签(长按可重命名/删除)").setItems(labels.toTypedArray()) { d, w ->
-            d.dismiss()
-            if (w == 0) {
-                val p = currentPage()
-                input("书签名称", pageLabel(p)) { name ->
-                    val bm = Bookmark(UUID.randomUUID().toString(), book!!.id, p, -1, name.ifEmpty { pageLabel(p) }, System.currentTimeMillis())
-                    Store.bookmarks.add(bm)
-                    Store.save()
-                    updatePage()
-                    Toast.makeText(this, "已添加书签", Toast.LENGTH_SHORT).show()
+    // ---------- 书签 ----------
+    private fun addBookmark() {
+        val p = currentPage()
+        inputDialog("书签名称", "书签名称", pageLabel(p), false) { name ->
+            val bm = Bookmark(UUID.randomUUID().toString(), book!!.id, p, -1, name.ifEmpty { pageLabel(p) }, System.currentTimeMillis())
+            Store.bookmarks.add(bm)
+            Store.save()
+            updatePage()
+            Toast.makeText(this, "已添加书签", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---------- 想法 ----------
+    private fun newThought(text: String) {
+        val p = currentPage()
+        val v = lm.findViewByPosition(p)
+        var fy = 0.5f
+        if (mode == 0 && v != null && v.height > 0) fy = ((rv.height / 2f - v.top) / v.height).coerceIn(0.1f, 0.9f)
+        val t = Bookmark(UUID.randomUUID().toString(), book!!.id, p, -1, pageLabel(p), System.currentTimeMillis(), THOUGHT_COLOR, text, 500, (fy * 1000).toInt())
+        if (!editing) enterEdit(false)
+        newIds.add(t.id)
+        Store.bookmarks.add(t)
+        showThoughts = true
+        refreshBoxes()
+    }
+
+    private fun enterEdit(refresh: Boolean = true) {
+        if (editing) return
+        editing = true
+        snapshot.clear()
+        newIds.clear()
+        for (t in allThoughts()) snapshot[t.id] = Triple(t.memo, t.start, t.end)
+        showThoughts = true
+        editBar.visibility = View.VISIBLE
+        setOverlay(false)
+        if (refresh) refreshBoxes()
+        Toast.makeText(this, "拖动想法框调整位置,完成后点「保存」", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun exitEdit(save: Boolean) {
+        if (!editing) return
+        if (save) {
+            Store.save()
+        } else {
+            for (t in allThoughts()) {
+                val s = snapshot[t.id]
+                if (s != null) {
+                    t.memo = s.first
+                    t.start = s.second
+                    t.end = s.third
                 }
-            } else {
-                goTo(list[w - 1].chapter)
             }
-        }.setNegativeButton("关闭", null).create()
+            Store.bookmarks.removeAll { it.id in newIds }
+        }
+        editing = false
+        newIds.clear()
+        editBar.visibility = View.GONE
+        showThoughts = sp().getBoolean("thoughts", true) || save
+        refreshBoxes()
+        setOverlay(true)
+    }
+
+    private fun thoughtMenu(t: Bookmark) {
+        AlertDialog.Builder(this).setTitle(pageLabel(t.chapter)).setMessage(t.memo)
+            .setPositiveButton("修改文字") { _, _ ->
+                inputDialog("修改想法", "想法内容", t.memo, true) { text ->
+                    if (text.isNotEmpty()) {
+                        t.memo = text
+                        if (!editing) Store.save()
+                        refreshBoxes()
+                    }
+                }
+            }
+            .setNeutralButton("删除") { _, _ ->
+                Store.bookmarks.removeAll { it.id == t.id }
+                if (!editing) Store.save()
+                refreshBoxes()
+            }
+            .setNegativeButton("关闭", null).show()
+    }
+
+    private fun placeBoxes(ov: FrameLayout) {
+        ov.post {
+            val placed = ArrayList<RectF>()
+            val gap = dp(4).toFloat()
+            for (k in 0 until ov.childCount) {
+                val tv = ov.getChildAt(k)
+                val t = tv.tag as? Bookmark ?: continue
+                if (tv.width == 0) continue
+                val maxX = maxOf(0f, (ov.width - tv.width).toFloat())
+                val maxY = maxOf(0f, (ov.height - tv.height).toFloat())
+                var x = ((t.start / 1000f) * ov.width - tv.width / 2f).coerceIn(0f, maxX)
+                var y = ((t.end / 1000f) * ov.height - tv.height / 2f).coerceIn(0f, maxY)
+                val r = free(x, y, tv.width.toFloat(), tv.height.toFloat(), maxX, maxY, placed, gap)
+                x = r.first
+                y = r.second
+                tv.translationX = x
+                tv.translationY = y
+                placed.add(RectF(x, y, x + tv.width, y + tv.height))
+            }
+        }
+    }
+
+    private fun free(x0: Float, y0: Float, w: Float, h: Float, maxX: Float, maxY: Float, others: List<RectF>, gap: Float): Pair<Float, Float> {
+        fun ok(x: Float, y: Float): Boolean {
+            val r = RectF(x - gap, y - gap, x + w + gap, y + h + gap)
+            return others.none { RectF.intersects(r, it) }
+        }
+        if (ok(x0, y0)) return Pair(x0, y0)
+        val stepPx = dp(10).toFloat()
+        for (i in 1..80) {
+            val d = stepPx * i
+            val cands = arrayOf(Pair(x0, y0 + d), Pair(x0, y0 - d), Pair(x0 + d, y0), Pair(x0 - d, y0), Pair(x0 + d, y0 + d), Pair(x0 - d, y0 + d), Pair(x0 + d, y0 - d), Pair(x0 - d, y0 - d))
+            for (c in cands) {
+                val cx = c.first.coerceIn(0f, maxX)
+                val cy = c.second.coerceIn(0f, maxY)
+                if (ok(cx, cy)) return Pair(cx, cy)
+            }
+        }
+        return Pair(x0, y0)
+    }
+
+    private fun fillBoxes(h: PageHolder, pos: Int) {
+        h.ov.removeAllViews()
+        if (!showThoughts) return
+        for (t in thoughtsOf(pos)) {
+            val tv = TextView(this)
+            tv.text = t.memo
+            tv.textSize = 12f
+            tv.setTextColor(Color.WHITE)
+            tv.maxWidth = (screenW * 0.55f).toInt()
+            tv.setLineSpacing(0f, 1.1f)
+            tv.setPadding(dp(10), dp(6), dp(10), dp(6))
+            tv.alpha = if (editing) 1f else 0.85f
+            tv.background = GradientDrawable().also {
+                it.setColor(if (editing) 0xCC000000.toInt() else 0x99000000.toInt())
+                it.cornerRadius = dp(14).toFloat()
+                if (editing) it.setStroke(dp(1), 0xFF9FD8CE.toInt())
+            }
+            tv.tag = t
+            tv.setOnClickListener { if (!editing) thoughtMenu(t) }
+            var sx = 0f
+            var sy = 0f
+            var ox = 0f
+            var oy = 0f
+            var moved = false
+            tv.setOnTouchListener { v, e ->
+                if (!editing) return@setOnTouchListener false
+                val ov = h.ov
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        sx = e.rawX
+                        sy = e.rawY
+                        ox = v.translationX
+                        oy = v.translationY
+                        moved = false
+                        v.parent.requestDisallowInterceptTouchEvent(true)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - sx
+                        val dy = e.rawY - sy
+                        if (Math.hypot(dx.toDouble(), dy.toDouble()) > dp(6)) moved = true
+                        v.translationX = (ox + dx).coerceIn(0f, maxOf(0f, (ov.width - v.width).toFloat()))
+                        v.translationY = (oy + dy).coerceIn(0f, maxOf(0f, (ov.height - v.height).toFloat()))
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!moved) {
+                            thoughtMenu(t)
+                        } else {
+                            val others = ArrayList<RectF>()
+                            for (k in 0 until ov.childCount) {
+                                val o = ov.getChildAt(k)
+                                if (o !== v) others.add(RectF(o.translationX, o.translationY, o.translationX + o.width, o.translationY + o.height))
+                            }
+                            val maxX = maxOf(0f, (ov.width - v.width).toFloat())
+                            val maxY = maxOf(0f, (ov.height - v.height).toFloat())
+                            val r = free(v.translationX, v.translationY, v.width.toFloat(), v.height.toFloat(), maxX, maxY, others, dp(4).toFloat())
+                            v.translationX = r.first
+                            v.translationY = r.second
+                            t.start = (((r.first + v.width / 2f) / ov.width) * 1000).toInt().coerceIn(0, 1000)
+                            t.end = (((r.second + v.height / 2f) / ov.height) * 1000).toInt().coerceIn(0, 1000)
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
+            h.ov.addView(tv, FrameLayout.LayoutParams(-2, -2))
+        }
+        placeBoxes(h.ov)
+    }
+
+    // ---------- 右下角设置(分页) ----------
+    private fun themedAdapter(items: List<String>): ArrayAdapter<String> = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val v = super.getView(position, convertView, parent) as TextView
+            v.setTextColor(Pal.text)
+            v.textSize = 14f
+            v.setPadding(dp(20), dp(12), dp(20), dp(12))
+            return v
+        }
+    }
+
+    private fun settingsSheet() {
+        val dlg = BottomSheetDialog(this)
+        val rootV = LinearLayout(this)
+        rootV.orientation = LinearLayout.VERTICAL
+        rootV.background = GradientDrawable().also {
+            it.setColor(Pal.bg)
+            it.cornerRadii = floatArrayOf(dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), 0f, 0f, 0f, 0f)
+        }
+        val tabs = TabLayout(this)
+        tabs.setBackgroundColor(Color.TRANSPARENT)
+        tabs.setTabTextColors(Pal.sub, Pal.accent)
+        tabs.setSelectedTabIndicatorColor(Pal.accent)
+        for (n in listOf("设置", "目录", "书签", "想法")) tabs.addTab(tabs.newTab().setText(n))
+        rootV.addView(tabs, LinearLayout.LayoutParams(-1, -2))
+        val content = FrameLayout(this)
+        rootV.addView(content, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.55f).toInt()))
+        fun fill(i: Int) {
+            content.removeAllViews()
+            when (i) {
+                0 -> content.addView(settingsPane())
+                1 -> content.addView(tocPane(dlg))
+                2 -> content.addView(listPane(dlg, true))
+                else -> content.addView(listPane(dlg, false))
+            }
+        }
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(t: TabLayout.Tab) {
+                fill(t.position)
+            }
+
+            override fun onTabUnselected(t: TabLayout.Tab) {}
+            override fun onTabReselected(t: TabLayout.Tab) {}
+        })
+        fill(0)
+        dlg.setContentView(rootV)
         dlg.show()
-        dlg.listView.setOnItemLongClickListener { _, _, pos, _ ->
-            if (pos == 0) return@setOnItemLongClickListener true
-            val m = list[pos - 1]
+    }
+
+    private fun label(t: String): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.textSize = 13f
+        v.setTextColor(Pal.sub)
+        v.setPadding(0, dp(18), 0, dp(8))
+        return v
+    }
+
+    private fun settingsPane(): View {
+        val sv = android.widget.ScrollView(this)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(24), dp(4), dp(24), dp(24))
+        sv.addView(col)
+        col.addView(label("阅读方式"))
+        val row = LinearLayout(this)
+        val chips = ArrayList<TextView>()
+        fun paint() {
+            for ((i, c) in chips.withIndex()) {
+                c.setTextColor(if (i == mode) Color.WHITE else Pal.text)
+                c.background = Pal.round(if (i == mode) Pal.accent else Pal.card, dp(16).toFloat())
+            }
+        }
+        for (i in modeNames.indices) {
+            val c = TextView(this)
+            c.text = modeNames[i]
+            c.textSize = 13f
+            c.gravity = Gravity.CENTER
+            c.setPadding(dp(4), dp(10), dp(4), dp(10))
+            c.setOnClickListener {
+                if (mode != i) {
+                    val cur = currentPage()
+                    mode = i
+                    sp().edit().putInt("mode", i).apply()
+                    gsp().edit().putInt("mode", i).apply()
+                    applyMode(cur)
+                }
+                paint()
+            }
+            chips.add(c)
+            row.addView(c, LinearLayout.LayoutParams(0, -2, 1f).also { it.rightMargin = dp(8) })
+        }
+        paint()
+        col.addView(row)
+        col.addView(label("缩放比例"))
+        val pct = TextView(this)
+        pct.text = Math.round(zoom.scale * 100).toString() + "%"
+        pct.textSize = 15f
+        pct.setTextColor(Pal.text)
+        col.addView(pct)
+        val sb = SeekBar(this)
+        sb.max = 60
+        sb.progress = ((zoom.scale * 100 - 100) / 5).toInt().coerceIn(0, 60)
+        sb.progressTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        sb.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val z = (100 + p * 5) / 100f
+                    pct.text = (100 + p * 5).toString() + "%"
+                    zoom.setZoom(z, zoom.width / 2f, zoom.height / 2f)
+                }
+            }
+
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                sp().edit().putFloat("zoom", zoom.scale).apply()
+            }
+        })
+        col.addView(sb)
+        col.addView(label("想法浮框"))
+        val sw = androidx.appcompat.widget.SwitchCompat(this)
+        sw.text = "在图片上显示想法"
+        sw.setTextColor(Pal.text)
+        sw.isChecked = showThoughts
+        sw.setOnCheckedChangeListener { _, on ->
+            showThoughts = on
+            sp().edit().putBoolean("thoughts", on).apply()
+            refreshBoxes()
+        }
+        col.addView(sw)
+        return sv
+    }
+
+    private fun tocPane(dlg: BottomSheetDialog): View {
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val row = LinearLayout(this)
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(20), dp(10), dp(20), dp(6))
+        val et = EditText(this)
+        et.hint = "跳转到第几页(1-" + names.size + ")"
+        et.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        et.setSingleLine()
+        et.textSize = 14f
+        et.setTextColor(Pal.text)
+        et.setHintTextColor(Pal.sub)
+        row.addView(et, LinearLayout.LayoutParams(0, -2, 1f))
+        val go = TextView(this)
+        go.text = "跳转"
+        go.textSize = 14f
+        go.setTextColor(Pal.accent)
+        go.setPadding(dp(16), dp(8), 0, dp(8))
+        go.setOnClickListener {
+            val n = et.text.toString().toIntOrNull()
+            if (n != null && n in 1..names.size) {
+                goTo(n - 1)
+                dlg.dismiss()
+            } else Toast.makeText(this, "请输入 1 到 " + names.size + " 之间的页码", Toast.LENGTH_SHORT).show()
+        }
+        row.addView(go)
+        col.addView(row)
+        val lv = ListView(this)
+        lv.divider = null
+        lv.adapter = themedAdapter(names.indices.map { (it + 1).toString() + "   " + pageLabel(it) })
+        lv.setSelection(currentPage())
+        lv.setOnItemClickListener { _, _, pos, _ ->
+            goTo(pos)
             dlg.dismiss()
-            AlertDialog.Builder(this).setTitle(m.note).setItems(arrayOf("重命名", "删除")) { _, w ->
-                if (w == 0) {
-                    input("重命名书签", m.note) { name ->
-                        val i = Store.bookmarks.indexOfFirst { it.id == m.id }
-                        if (i >= 0 && name.isNotEmpty()) {
-                            Store.bookmarks[i] = Bookmark(m.id, m.bookId, m.chapter, m.para, name, m.time, m.color, m.memo, m.start, m.end)
+        }
+        col.addView(lv, LinearLayout.LayoutParams(-1, 0, 1f))
+        return col
+    }
+
+    private fun listPane(dlg: BottomSheetDialog, bookmarks: Boolean): View {
+        val items = if (bookmarks) bookmarksOf() else allThoughts()
+        if (items.isEmpty()) {
+            val e = TextView(this)
+            e.text = if (bookmarks) "还没有书签\n点右上角书签图标添加" else "还没有想法\n点右上角笔图标添加"
+            e.setTextColor(Pal.sub)
+            e.gravity = Gravity.CENTER
+            e.setLineSpacing(0f, 1.3f)
+            return e
+        }
+        val lv = ListView(this)
+        lv.divider = null
+        lv.adapter = themedAdapter(items.map {
+            if (bookmarks) it.note + "   ·   第" + (it.chapter + 1) + "页" else it.memo + "\n┃ " + it.note + " · 第" + (it.chapter + 1) + "页"
+        })
+        lv.setOnItemClickListener { _, _, pos, _ ->
+            goTo(items[pos].chapter)
+            dlg.dismiss()
+        }
+        lv.setOnItemLongClickListener { _, _, pos, _ ->
+            val m = items[pos]
+            val opts = if (bookmarks) arrayOf("重命名", "删除") else arrayOf("删除")
+            AlertDialog.Builder(this).setItems(opts) { _, w ->
+                val act = opts[w]
+                if (act == "重命名") {
+                    inputDialog("重命名书签", "书签名称", m.note, false) { name ->
+                        if (name.isNotEmpty()) {
+                            val i = Store.bookmarks.indexOfFirst { it.id == m.id }
+                            if (i >= 0) Store.bookmarks[i] = m.copy(note = name)
                             Store.save()
                         }
                     }
                 } else {
                     Store.bookmarks.removeAll { it.id == m.id }
                     Store.save()
+                    refreshBoxes()
                     updatePage()
                 }
+                dlg.dismiss()
             }.show()
             true
         }
-    }
-
-    // ---------- 想法(浮框) ----------
-    private fun thoughtDialog() {
-        val items = arrayOf("＋ 在当前页添加想法", "本页想法(" + thoughtsOf(currentPage()).size + ")", "想法浮框:" + (if (showThoughts) "已显示" else "已隐藏"))
-        AlertDialog.Builder(this).setTitle("想法").setItems(items) { _, w ->
-            when (w) {
-                0 -> addThought()
-                1 -> {
-                    val ts = thoughtsOf(currentPage())
-                    if (ts.isEmpty()) Toast.makeText(this, "本页还没有想法", Toast.LENGTH_SHORT).show()
-                    else AlertDialog.Builder(this).setTitle("本页想法").setItems(ts.map { it.memo }.toTypedArray()) { _, i -> thoughtMenu(ts[i]) }.show()
-                }
-                else -> {
-                    showThoughts = !showThoughts
-                    sp().edit().putBoolean("thoughts", showThoughts).apply()
-                    rv.adapter?.notifyDataSetChanged()
-                }
-            }
-        }.show()
-    }
-
-    private fun addThought() {
-        val p = currentPage()
-        val v = lm.findViewByPosition(p)
-        var fy = 0.5f
-        if (mode == 0 && v != null && v.height > 0) fy = ((rv.height / 2f - v.top) / v.height).coerceIn(0.08f, 0.92f)
-        val exist = thoughtsOf(p).map { it.end / 1000f }
-        while (exist.any { Math.abs(it - fy) < 0.07f } && fy < 0.9f) fy += 0.08f
-        val yPerMille = (fy * 1000).toInt()
-        input("写下这张图的想法", "") { text ->
-            if (text.isEmpty()) return@input
-            Store.bookmarks.add(Bookmark(UUID.randomUUID().toString(), book!!.id, p, -1, pageLabel(p), System.currentTimeMillis(), 0, text, 500, yPerMille))
-            Store.save()
-            rv.adapter?.notifyItemChanged(p)
-            Toast.makeText(this, "已添加想法", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun thoughtMenu(t: Bookmark) {
-        AlertDialog.Builder(this).setTitle(pageLabel(t.chapter)).setMessage(t.memo)
-            .setPositiveButton("编辑") { _, _ ->
-                input("编辑想法", t.memo) { text ->
-                    val i = Store.bookmarks.indexOfFirst { it.id == t.id }
-                    if (i >= 0 && text.isNotEmpty()) {
-                        Store.bookmarks[i] = Bookmark(t.id, t.bookId, t.chapter, t.para, t.note, t.time, t.color, text, t.start, t.end)
-                        Store.save()
-                        rv.adapter?.notifyItemChanged(t.chapter)
-                    }
-                }
-            }
-            .setNeutralButton("删除") { _, _ ->
-                Store.bookmarks.removeAll { it.id == t.id }
-                Store.save()
-                rv.adapter?.notifyItemChanged(t.chapter)
-            }
-            .setNegativeButton("关闭", null).show()
-    }
-
-    // ---------- 设置 ----------
-    private fun settingsDialog() {
-        val items = arrayOf(
-            "阅读方式:" + modeNames[mode],
-            "缩放比例:" + Math.round(zoom.scale * 100) + "%",
-            "想法浮框:" + (if (showThoughts) "显示" else "隐藏")
-        )
-        AlertDialog.Builder(this).setTitle("漫画设置(只对这一本生效)").setItems(items) { _, w ->
-            when (w) {
-                0 -> AlertDialog.Builder(this).setTitle("阅读方式").setSingleChoiceItems(modeNames, mode) { d, i ->
-                    d.dismiss()
-                    val cur = currentPage()
-                    mode = i
-                    sp().edit().putInt("mode", i).apply()
-                    applyMode(cur)
-                }.show()
-                1 -> {
-                    val labels = zoomSteps.map { Math.round(it * 100).toString() + "%" }.toTypedArray()
-                    var cur = 0
-                    for (i in zoomSteps.indices) if (Math.abs(zoomSteps[i] - zoom.scale) < Math.abs(zoomSteps[cur] - zoom.scale)) cur = i
-                    AlertDialog.Builder(this).setTitle("缩放比例(也可以双指缩放)").setSingleChoiceItems(labels, cur) { d, i ->
-                        d.dismiss()
-                        zoom.setZoom(zoomSteps[i], zoom.width / 2f, zoom.height / 2f)
-                        sp().edit().putFloat("zoom", zoom.scale).apply()
-                    }.show()
-                }
-                else -> {
-                    showThoughts = !showThoughts
-                    sp().edit().putBoolean("thoughts", showThoughts).apply()
-                    rv.adapter?.notifyDataSetChanged()
-                }
-            }
-        }.setNegativeButton("关闭", null).show()
+        return lv
     }
 
     private fun decode(i: Int): Bitmap? {
@@ -520,41 +903,6 @@ class ComicActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             null
         }
-    }
-
-    private fun placeBoxes(ov: FrameLayout) {
-        ov.post {
-            for (k in 0 until ov.childCount) {
-                val tv = ov.getChildAt(k)
-                val t = tv.tag as? Bookmark ?: continue
-                val x = (t.start / 1000f) * ov.width - tv.width / 2f
-                val y = (t.end / 1000f) * ov.height - tv.height / 2f
-                tv.translationX = x.coerceIn(0f, maxOf(0f, (ov.width - tv.width).toFloat()))
-                tv.translationY = y.coerceIn(0f, maxOf(0f, (ov.height - tv.height).toFloat()))
-            }
-        }
-    }
-
-    private fun fillBoxes(h: PageHolder, pos: Int) {
-        h.ov.removeAllViews()
-        if (!showThoughts) return
-        for (t in thoughtsOf(pos)) {
-            val tv = TextView(this)
-            tv.text = t.memo
-            tv.textSize = 12f
-            tv.setTextColor(Color.WHITE)
-            tv.maxWidth = (screenW * 0.6f).toInt()
-            tv.setPadding(dp(10), dp(5), dp(10), dp(5))
-            tv.alpha = 0.85f
-            tv.background = GradientDrawable().also {
-                it.setColor(0x99000000.toInt())
-                it.cornerRadius = dp(14).toFloat()
-            }
-            tv.tag = t
-            tv.setOnClickListener { thoughtMenu(t) }
-            h.ov.addView(tv, FrameLayout.LayoutParams(-2, -2))
-        }
-        placeBoxes(h.ov)
     }
 
     inner class PageAdapter : RecyclerView.Adapter<PageHolder>() {
@@ -598,6 +946,10 @@ class ComicActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onBackPressed() {
+        if (editing) exitEdit(false) else super.onBackPressed()
     }
 
     override fun onPause() {

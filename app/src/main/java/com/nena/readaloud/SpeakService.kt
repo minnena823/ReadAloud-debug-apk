@@ -637,7 +637,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         val idx = plOrder.getOrNull(pos) ?: return
         val id = plIds.getOrNull(idx)
         val b = Store.books.firstOrNull { it.id == id }
-        if (b == null) {
+        if (b == null || b.type == "comic") {
             if (pos + 1 < plOrder.size) playPos(pos + 1) else plStop()
             return
         }

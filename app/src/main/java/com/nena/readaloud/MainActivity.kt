@@ -65,6 +65,33 @@ class MainActivity : AppCompatActivity() {
     private var page = 0
     private var sub = 0
     private var markColor = -1
+    private var thoughtCat = 0
+
+    private fun isComicMark(mk: Bookmark): Boolean = Store.books.firstOrNull { it.id == mk.bookId }?.type == "comic"
+
+    private fun catMatch(mk: Bookmark): Boolean = when (markColor) {
+        -1 -> true
+        -2 -> isComicMark(mk)
+        else -> !isComicMark(mk) && mk.color == markColor
+    }
+
+    private fun thoughtCatMatch(mk: Bookmark): Boolean = when (thoughtCat) {
+        1 -> !isComicMark(mk)
+        2 -> isComicMark(mk)
+        else -> true
+    }
+
+    private fun markChip(t: String, on: Boolean, click: () -> Unit): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.textSize = 13f
+        v.gravity = Gravity.CENTER
+        v.setTextColor(if (on) Pal.accent else Pal.text)
+        v.setPadding(dp(12), dp(6), dp(12), dp(6))
+        if (on) v.background = Pal.round((Pal.accent and 0x00FFFFFF) or 0x33000000, dp(14).toFloat())
+        v.setOnClickListener { click() }
+        return v
+    }
     private var editMode = false
     private val selected = LinkedHashSet<String>()
     private var openFolder: Folder? = null
@@ -215,7 +242,8 @@ class MainActivity : AppCompatActivity() {
                             val added = Store.addBook(b)
                             Store.save()
                             rebuild()
-                            Toast.makeText(this, "已导入《" + added.title + "》 " + res.second, Toast.LENGTH_LONG).show()
+                            if (w == 0) Toast.makeText(this, "已导入《" + added.title + "》", Toast.LENGTH_LONG).show()
+                            else ExportUi.showDone(this, "转换成功,已导入《" + added.title + "》。" + res.second, false)
                         } else {
                             Toast.makeText(this, "生成失败 " + res.second, Toast.LENGTH_LONG).show()
                         }
@@ -320,12 +348,12 @@ class MainActivity : AppCompatActivity() {
                     if (thought) {
                         h.card.background = Pal.round(THOUGHT_BG, ctx.dp(4).toFloat())
                         h.title.text = r.mark.memo
-                        h.sub.text = "┃ " + r.mark.note + " · " + (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
+                        h.sub.text = "┃ " + r.mark.note + " · " + (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章")
                     } else {
                         val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
                         h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
                         h.title.text = r.mark.note
-                        h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + "章"
+                        h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章")
                     }
                     h.more.setColorFilter(Pal.sub)
                     h.more.setOnClickListener {
@@ -1138,7 +1166,7 @@ class MainActivity : AppCompatActivity() {
         modeRow.visibility = if (markSearch) View.GONE else View.VISIBLE
         searchRow.hint = if (markSearch) "搜索内容或书名" else "输入关键词"
         subTabs.visibility = if (page == 1 && !detail) View.VISIBLE else View.GONE
-        markRow.visibility = if (page == 1 && sub == 2) View.VISIBLE else View.GONE
+        markRow.visibility = if (page == 1 && (sub == 2 || sub == 3)) View.VISIBLE else View.GONE
         chips.visibility = if (page == 0 && !editMode) View.VISIBLE else View.GONE
         val showList = page == 0 || (page == 1 && sub > 0)
         list.visibility = if (showList) View.VISIBLE else View.GONE
@@ -1162,12 +1190,12 @@ class MainActivity : AppCompatActivity() {
     private fun showPlusMenu(anchor: View) {
         val pm = PopupMenu(this, anchor)
         if (page == 0) {
-            pm.menu.add(0, 1, 0, "切换 网格/列表 视图")
+            pm.menu.add(0, 1, 0, "切换视图")
             pm.menu.add(0, 2, 1, "导入文件")
             pm.menu.add(0, 3, 2, "扫描文件夹并导入")
-            pm.menu.add(0, 4, 3, "新建文件夹")
-            pm.menu.add(0, 6, 4, "图片转漫画/PDF/EPUB(多选图片)")
-            pm.menu.add(0, 7, 5, "图片转漫画/PDF/EPUB(选文件夹)")
+            pm.menu.add(0, 6, 3, "图片转漫画并导入")
+            pm.menu.add(0, 7, 4, "文件夹转漫画并导入")
+            pm.menu.add(0, 4, 5, "新建文件夹")
         } else {
             pm.menu.add(0, 5, 0, "新建书单")
         }
@@ -1335,14 +1363,22 @@ class MainActivity : AppCompatActivity() {
                     markColor = it
                     rebuild()
                 })
+                markRow.addView(markChip("漫画", markColor == -2) {
+                    markColor = if (markColor == -2) -1 else -2
+                    rebuild()
+                })
                 for (m in Store.bookmarks.filter {
-                    it.color != THOUGHT_COLOR && (markColor < 0 || it.color == markColor) && markMatch(it)
+                    it.color != THOUGHT_COLOR && catMatch(it) && markMatch(it)
                 }.sortedByDescending { it.time }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }
             }
             3 -> {
-                for (m in Store.bookmarks.filter { it.color == THOUGHT_COLOR && markMatch(it) }
+                markRow.removeAllViews()
+                markRow.addView(markChip("全部", thoughtCat == 0) { thoughtCat = 0; rebuild() })
+                markRow.addView(markChip("文本", thoughtCat == 1) { thoughtCat = 1; rebuild() })
+                markRow.addView(markChip("漫画", thoughtCat == 2) { thoughtCat = 2; rebuild() })
+                for (m in Store.bookmarks.filter { it.color == THOUGHT_COLOR && markMatch(it) && thoughtCatMatch(it) }
                     .sortedByDescending { it.time }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }

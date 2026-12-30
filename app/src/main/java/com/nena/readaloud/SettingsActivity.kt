@@ -265,6 +265,25 @@ class SettingsActivity : AppCompatActivity() {
         body.addView(ft)
         body.addView(switchRow("段首缩进", Prefs.indent) { on -> Prefs.indent = on })
         body.addView(tv("导入自定义字体请在阅读页内的设置面板里操作。", 12f, Pal.sub).also { it.setPadding(0, dp(12), 0, 0) })
+        val modes = arrayOf("竖向连续", "左→右翻页", "右→左翻页")
+        val zooms = intArrayOf(100, 125, 150, 200, 250, 300)
+        val g = getSharedPreferences("comic", MODE_PRIVATE)
+        body.addView(tv("漫画", 14f, Pal.accent).also { it.setPadding(0, dp(24), 0, dp(4)) })
+        body.addView(row("通用阅读方式", modes[g.getInt("mode", 0).coerceIn(0, 2)]) {
+            AlertDialog.Builder(this).setTitle("漫画通用阅读方式").setSingleChoiceItems(modes, g.getInt("mode", 0)) { d, w ->
+                g.edit().putInt("mode", w).apply()
+                d.dismiss()
+                render()
+            }.show()
+        })
+        body.addView(row("默认缩放比例", Math.round(g.getFloat("defZoom", 1f) * 100).toString() + "%") {
+            val labels = zooms.map { "$it%" }.toTypedArray()
+            AlertDialog.Builder(this).setTitle("漫画默认缩放比例").setItems(labels) { _, w ->
+                g.edit().putFloat("defZoom", zooms[w] / 100f).apply()
+                render()
+            }.show()
+        })
+        body.addView(tv("已单独设置过的漫画以它自己的设置为准。", 12f, Pal.sub).also { it.setPadding(0, dp(6), 0, 0) })
     }
 
     private fun bar(max: Int, prog: Int, change: (Int) -> Unit, done: () -> Unit): SeekBar {
@@ -325,6 +344,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             body.addView(line)
         }
+        body.addView(VoicePick.pauseBlock(this, Pal.accent, Pal.text, Pal.sub, Pal.card))
         body.addView(VoicePick.build(this, Pal.accent, Pal.text, Pal.sub, Pal.card))
         body.addView(row("设置语音库", "›") { startActivity(Intent(this, VoiceActivity::class.java)) })
     }
