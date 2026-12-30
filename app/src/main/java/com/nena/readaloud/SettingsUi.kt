@@ -350,6 +350,7 @@ object SettingsUi {
         }
         row.addView(v1)
         box.addView(row)
+        box.addView(sleepBlock(act))
         present(dlg, box, true)
     }
 }

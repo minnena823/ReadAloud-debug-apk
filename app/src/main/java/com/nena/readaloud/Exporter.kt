@@ -114,7 +114,7 @@ object Exporter {
             for (i in 0 until c.count) {
                 var ps = c.paragraphs(i)
                 if (rich) {
-                    val st = EpubStyles.get(b, i, ps)
+                    val st = EpubStyles2.get(b, i, ps)
                     if (st != null) ps = ps.mapIndexed { k, p -> st.getOrNull(k)?.let { RichText.inject(p, it) } ?: p }
                 }
                 ch.add(Pair(c.titles.getOrElse(i) { "第" + (i + 1) + "章" }, ps))
@@ -330,8 +330,8 @@ object ExportUi {
             ComicExport.show(act, b)
             return
         }
-        val items = arrayOf("导出 TXT", "导出 Markdown", "导出长图(选一章)", "导出 EPUB", "导出 PDF", "导出 Word(docx)")
-        AlertDialog.Builder(act).setTitle("导出《" + b.title + "》").setItems(items) { _, w ->
+        val items = arrayOf("导出 TXT", "导出 Markdown", "导出长图(章节单位)", "导出 EPUB", "导出 PDF", "导出 docx")
+        AlertDialog.Builder(act).setTitle("导出格式").setItems(items) { _, w ->
             when (w) {
                 0 -> run(act, "正在导出 TXT…") { r -> msg(Exporter.saveFile(act, safe(b.title) + ".txt", "text/plain", Exporter.toTxt(r).toByteArray())) }.invoke(b)
                 1 -> run(act, "正在导出 Markdown…", true) { r -> msg(Exporter.saveFile(act, safe(b.title) + ".md", "text/markdown", Exporter.toMd(r).toByteArray())) }.invoke(b)

@@ -885,8 +885,9 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                         val mul = if (pm) 1.5f else 1f
                         val ms = (Sent.pauseMs(st, s == rs.size - 1) * mul * Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)).toInt()
                         val pad = (sr.toLong() * ms / 1000L).toInt().coerceAtLeast(0)
-                        val pcm = FloatArray(lead + audio.size + pad)
-                        System.arraycopy(audio, 0, pcm, lead, audio.size)
+                        val audioF = if (PauseLess.on()) PauseLess.trim(audio, sr) else audio
+                        val pcm = FloatArray(lead + audioF.size + pad)
+                        System.arraycopy(audioF, 0, pcm, lead, audioF.size)
                         put(Item(curCh, p, s, st.count { !it.isWhitespace() }, pcm, sr, false))
                     }
                     s++

@@ -100,7 +100,8 @@ object ImportConvert {
     fun readHtml(bytes: ByteArray, base: String): RawBook {
         val html = TextDecode.decode(bytes)
         val t = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)?.let { cleanText(it) } ?: ""
-        val title = t.ifEmpty { base }
+        val parts = t.split(" - ")
+        val title = (if (parts.size >= 3) parts[0] else t).trim().ifEmpty { base }
         return RawBook(title, "", splitHtmlByHeadings(html, title), null)
     }
 

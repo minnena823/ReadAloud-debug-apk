@@ -421,8 +421,7 @@ object Voices {
         arrayOf("zh-CN-XiaoxiaoNeural", "Edge 晓晓(女)", "zh"),
         arrayOf("zh-CN-XiaoyiNeural", "Edge 晓伊(女)", "zh"),
         arrayOf("zh-CN-YunxiNeural", "Edge 云希(男)", "zh"),
-        arrayOf("zh-CN-YunyangNeural", "Edge 云扬(男)", "zh"),
-        arrayOf("zh-CN-YunjianNeural", "Edge 云健(男)", "zh"),
+
         arrayOf("ja-JP-NanamiNeural", "Edge Nanami 七海(女)", "ja"),
         arrayOf("ja-JP-KeitaNeural", "Edge Keita 圭太(男)", "ja"),
         arrayOf("en-US-AvaNeural", "Edge Ava(女)", "en"),

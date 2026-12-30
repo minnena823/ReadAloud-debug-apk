@@ -298,7 +298,11 @@ class MainActivity : AppCompatActivity() {
         override fun getItemCount(): Int = data.size
 
         override fun onBindViewHolder(h: VH, position: Int) {
-            h.card.visibility = View.VISIBLE
+        h.card.visibility = View.VISIBLE
+        val clp = h.card.layoutParams
+        if (h.card.tag !is IntArray) h.card.tag = intArrayOf(clp.width, clp.height)
+        (h.card.tag as IntArray).let { clp.width = it[0]; clp.height = it[1] }
+        h.card.layoutParams = clp
             val r = data[position]
             val grid = getItemViewType(position) == 1
             val ctx = h.itemView.context
@@ -382,12 +386,22 @@ class MainActivity : AppCompatActivity() {
                         h.title.text = r.mark.memo
                         h.sub.text = QuoteUtil.quoteThen(ctx, r.mark.note, (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章"))
                     } else {
-                        h.card.visibility = View.GONE
                         val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
-                        val dotText = android.text.SpannableString("● " + r.mark.note)
-                        dotText.setSpan(android.text.style.ForegroundColorSpan(col), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        dotText.setSpan(android.text.style.RelativeSizeSpan(1.3f), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        h.title.text = dotText
+                        val clp2 = h.card.layoutParams
+                        clp2.width = ctx.dp(12)
+                        clp2.height = ctx.dp(12)
+                        h.card.layoutParams = clp2
+                        h.card.visibility = View.VISIBLE
+                        val dot = android.graphics.drawable.GradientDrawable()
+                        dot.shape = android.graphics.drawable.GradientDrawable.OVAL
+                        if (r.book?.type == "comic") {
+                        dot.setColor(0xFFFFFFFF.toInt())
+                        dot.setStroke(ctx.dp(2), 0xFF9A9A9A.toInt())
+                        } else {
+                        dot.setColor(col)
+                        }
+                        h.card.background = dot
+                        h.title.text = r.mark.note
                         h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章")
                     }
                     h.more.setColorFilter(Pal.sub)

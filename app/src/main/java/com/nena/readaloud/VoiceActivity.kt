@@ -199,7 +199,7 @@ class VoiceActivity : AppCompatActivity() {
                 acc.add(
                     Pair(
                         m.id + "#d",
-                        voiceRow(m.name, if (m.type == "online") "在线音库" else "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }
+                        withRemove(voiceRow(m.name, if (m.type == "online") "在线音库" else "离线音库", Prefs.voice(k) == m.id, { preview(m, k, sid) }) { apply(k, m, sid) }, m)
                     )
                 )
             } else {
@@ -207,9 +207,9 @@ class VoiceActivity : AppCompatActivity() {
                     acc.add(
                         Pair(
                             m.id + "#" + sp.sid,
-                            voiceRow(sp.name, m.name, Prefs.voice(k) == m.id && Prefs.sid(k) == sp.sid, { preview(m, k, sp.sid) }) {
-                                apply(k, m, sp.sid)
-                            }
+                            withRemove(voiceRow(sp.name, m.name, Prefs.voice(k) == m.id && Prefs.sid(k) == sp.sid, { preview(m, k, sp.sid) }) {
+                            apply(k, m, sp.sid)
+                            }, m)
                         )
                     )
                 }
@@ -266,8 +266,8 @@ class VoiceActivity : AppCompatActivity() {
                     })
                 }
                 r1.addView(link(if (Voices.status[m.id]?.startsWith("失败") == true) "重新下载" else "下载") { startDownload(m) })
-            } else {
-                r1.addView(link("删除") {
+            } else if (m.type == "online" && !m.id.startsWith("online:edge:")) {
+            r1.addView(link("删除") {
                     AlertDialog.Builder(this).setMessage("删除「${m.name}」?").setPositiveButton("删除") { _, _ ->
                         Voices.delete(this, m)
                         SpeakService.instance?.voiceChanged()
@@ -288,7 +288,7 @@ class VoiceActivity : AppCompatActivity() {
         box.addView(row)
         box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
         box.addView(link("日语句尾拖长(piper-plus):" + tailNames[tailIdx()]) { tailDialog() })
-        box.addView(link("报错记录") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "errors")) })
+
         box.addView(link("原生库诊断") { showNativeReport() })
     }
 
@@ -426,6 +426,7 @@ class VoiceActivity : AppCompatActivity() {
         AlertDialog.Builder(this).setTitle("朗读停顿(逗号、句号、段落之间的间隔)")
             .setSingleChoiceItems(pauseNames, pauseIdx()) { d, w ->
                 Voices.setPauseScale(this, pauseVals[w])
+                PauseLess.set(this, false)
                 d.dismiss()
                 Toast.makeText(this, "下一句起生效", Toast.LENGTH_SHORT).show()
                 render()
@@ -452,6 +453,27 @@ class VoiceActivity : AppCompatActivity() {
 
     private class Fld(val key: String, val label: String, val def: String, val required: Boolean = false)
 
+    private fun withRemove(row: View, m: VoiceModel): View {
+    if (m.id.startsWith("online:edge:")) return row
+    val isOnline = m.type == "online"
+    val l = link("移除") {
+    val msg = if (isOnline) "移除在线音库「${m.name}」?音库管理里对应的项目也会一起删除。" else "移除离线音库「${m.name}」?已下载的文件会被删除,音库管理里这一项会变回「下载」。"
+    AlertDialog.Builder(this).setMessage(msg).setPositiveButton("移除") { _, _ ->
+    Voices.delete(this, m)
+    SpeakService.instance?.voiceChanged()
+    Voices.status.remove(m.id)
+    render()
+    }.setNegativeButton("取消", null).show()
+    }
+    l.setTextColor(Pal.sub)
+    (row as LinearLayout).addView(l)
+    return row
+    }
+    private fun edgeVoices(k: String): List<Pair<String, String>> = when (k) {
+    "ja" -> listOf("ja-JP-NanamiNeural" to "Nanami 七海(女)", "ja-JP-KeitaNeural" to "Keita 圭太(男)")
+    "en" -> listOf("en-US-AvaNeural" to "Ava(女)", "en-US-EmmaNeural" to "Emma(女)", "en-US-JennyNeural" to "Jenny(女)", "en-US-AriaNeural" to "Aria(女)", "en-GB-SoniaNeural" to "Sonia 英式(女)", "en-US-GuyNeural" to "Guy(男)", "en-US-BrianNeural" to "Brian(男)", "en-US-AndrewNeural" to "Andrew(男)", "en-US-ChristopherNeural" to "Christopher(男)", "en-GB-RyanNeural" to "Ryan 英式(男)")
+    else -> listOf("zh-CN-XiaoxiaoNeural" to "晓晓(女)", "zh-CN-XiaoyiNeural" to "晓伊(女)", "zh-CN-YunxiNeural" to "云希(男)", "zh-CN-YunyangNeural" to "云扬(男)", "zh-CN-YunjianNeural" to "云健(男)", "zh-CN-YunxiaNeural" to "云夏(男,少年)")
+    }
     private fun onlineForm(kind: String) {
         val k = cur
         val azVoice = when (k) {
@@ -496,6 +518,16 @@ class VoiceActivity : AppCompatActivity() {
         }
         val name = add("名称", title + " " + langNames[k])
         val edits = fields.map { add(it.label, it.def) }
+        if (kind == "edge") {
+        val pickV = link("▾ 从列表选择声音") {
+        val vl = edgeVoices(k)
+        AlertDialog.Builder(this).setTitle("选择声音")
+        .setItems(vl.map { it.second }.toTypedArray()) { _, w -> edits[0].setText(vl[w].first) }
+        .show()
+        }
+        pickV.setPadding(0, dp(6), 0, dp(2))
+        box.addView(pickV)
+        }
         val sv = android.widget.ScrollView(this)
         sv.addView(box)
         AlertDialog.Builder(this).setTitle("添加" + langNames[k] + "在线音库").setView(Dialogs.wrap(this, sv))

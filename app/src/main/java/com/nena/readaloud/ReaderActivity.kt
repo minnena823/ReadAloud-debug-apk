@@ -284,7 +284,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         var plain = 0
         val stylesOn = getSharedPreferences("settings_hub", MODE_PRIVATE).getBoolean("text_styles", true)
         val st = if (stylesOn) try {
-            EpubStyles.get(book, svc?.chapter ?: 0, pr)
+            EpubStyles2.get(book, svc?.chapter ?: 0, pr)
         } catch (e: Throwable) {
             null
         } else null
@@ -303,10 +303,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             if (center) b.setSpan(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_CENTER), pStart, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             val gs = b.length
             b.append('\n')
-            b.setSpan(RelativeSizeSpan(0.45f), gs, gs + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            b.setSpan(RelativeSizeSpan(0.8f), gs, gs + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             plain += p.length + 1
         }
-        checkGrid(pr)
+        ReaderGrid.apply(txt, pr)
         txt.setText(b, TextView.BufferType.SPANNABLE)
         spannable = txt.text as? Spannable
         curSpan = null
