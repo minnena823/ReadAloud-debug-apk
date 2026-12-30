@@ -24,6 +24,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import android.view.WindowManager
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.content.res.Configuration
@@ -189,6 +190,8 @@ class ComicActivity : AppCompatActivity() {
     private var overlayOn = true
     private var editing = false
     private var spread = false
+    private var fit = 4
+    private val fitNames = arrayOf("原始大小", "布满整个窗口", "符合窗口大小", "符合窗口高度", "符合窗口宽度")
     private val spreadOn: Boolean get() = spread && mode != 0
     private var screenW = 1080
     private var lastSaved = -1
@@ -239,7 +242,9 @@ class ComicActivity : AppCompatActivity() {
         mode = s.getInt("mode", gsp().getInt("mode", 0))
         showThoughts = s.getBoolean("thoughts", true)
         spread = s.getBoolean("spread", false)
+        fit = s.getInt("fit", gsp().getInt("fit", 4)).coerceIn(0, 4)
         requestedOrientation = if (gsp().getBoolean("rotate", false)) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
         val root = FrameLayout(this)
@@ -266,7 +271,7 @@ class ComicActivity : AppCompatActivity() {
         top.addView(tt, LinearLayout.LayoutParams(0, -2, 1f))
         markBtn = iconBtn(R.drawable.ic_bookmark) { addBookmark() }
         top.addView(markBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
-        top.addView(iconBtn(R.drawable.ic_pen) { panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        top.addView(iconBtn(R.drawable.ic_pen) { thoughtIconClick() }, LinearLayout.LayoutParams(dp(44), dp(44)))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         panel = LinearLayout(this)
@@ -298,13 +303,17 @@ class ComicActivity : AppCompatActivity() {
         })
 
         bottom = LinearLayout(this)
-        bottom.orientation = LinearLayout.VERTICAL
+        bottom.orientation = LinearLayout.HORIZONTAL
+        bottom.gravity = Gravity.CENTER_VERTICAL
         bottom.setBackgroundColor(0xB3000000.toInt())
-        bottom.setPadding(dp(76), dp(10), dp(76), dp(20))
+        bottom.setPadding(dp(6), dp(8), dp(6), dp(16))
         pageTv = TextView(this)
         pageTv.setTextColor(0xCCFFFFFF.toInt())
         pageTv.textSize = 12f
-        bottom.addView(pageTv, LinearLayout.LayoutParams(-1, -2))
+        val mid = LinearLayout(this)
+        mid.orientation = LinearLayout.VERTICAL
+        bottom.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
+        mid.addView(pageTv, LinearLayout.LayoutParams(-1, -2))
         seek = SeekBar(this)
         seek.max = maxOf(0, names.size - 1)
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -318,29 +327,13 @@ class ComicActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
-        bottom.addView(seek, LinearLayout.LayoutParams(-1, -2))
+        mid.addView(seek, LinearLayout.LayoutParams(-1, -2))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         fab = iconBtn(R.drawable.ic_tune) { settingsSheet() }
-        fab.setPadding(dp(12), dp(12), dp(12), dp(12))
-        fab.background = GradientDrawable().also {
-            it.shape = GradientDrawable.OVAL
-            it.setColor(0xE61C1C1E.toInt())
-        }
-        root.addView(fab, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END).also {
-            it.rightMargin = dp(16)
-            it.bottomMargin = dp(20)
-        })
         fabL = iconBtn(R.drawable.ic_toc) { tocSheet() }
-        fabL.setPadding(dp(12), dp(12), dp(12), dp(12))
-        fabL.background = GradientDrawable().also {
-            it.shape = GradientDrawable.OVAL
-            it.setColor(0xE61C1C1E.toInt())
-        }
-        root.addView(fabL, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.START).also {
-            it.leftMargin = dp(16)
-            it.bottomMargin = dp(20)
-        })
+        bottom.addView(fabL, 0, LinearLayout.LayoutParams(dp(44), dp(44)))
+        bottom.addView(fab, LinearLayout.LayoutParams(dp(44), dp(44)))
 
         editBar = LinearLayout(this)
         editBar.visibility = View.GONE
@@ -403,6 +396,17 @@ class ComicActivity : AppCompatActivity() {
         return v
     }
 
+    private fun thoughtIconClick() {
+        if (spreadOn) {
+            panel.visibility = View.GONE
+            AlertDialog.Builder(this).setTitle("无法输入想法")
+                .setMessage("当前是跨页合并模式,需要先在设置里关闭「跨页合并」,才能输入或编辑想法。")
+                .setPositiveButton("知道了", null).show()
+            return
+        }
+        panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
     private fun refreshPanelText() {
         showItem.text = if (showThoughts) "关闭想法" else "显示想法"
     }
@@ -425,8 +429,6 @@ class ComicActivity : AppCompatActivity() {
         val v = if (on && !editing) View.VISIBLE else View.GONE
         top.visibility = v
         bottom.visibility = v
-        fab.visibility = v
-        fabL.visibility = v
         if (!on) panel.visibility = View.GONE
     }
 
@@ -856,9 +858,44 @@ class ComicActivity : AppCompatActivity() {
             }
         })
         col.addView(sb)
-        col.addView(label("想法浮框"))
+        col.addView(label("图片展示"))
+        val head = TextView(this)
+        head.textSize = 15f
+        head.setTextColor(Pal.text)
+        head.setPadding(0, dp(8), 0, dp(8))
+        val opts = LinearLayout(this)
+        opts.orientation = LinearLayout.VERTICAL
+        opts.visibility = View.GONE
+        val optViews = ArrayList<TextView>()
+        fun paintFit(open: Boolean) {
+            head.text = fitNames[fit] + (if (open) "  ▴" else "  ▾")
+            for ((k, v) in optViews.withIndex()) v.setTextColor(if (k == fit) Pal.accent else Pal.text)
+        }
+        for (k in fitNames.indices) {
+            val v = TextView(this)
+            v.text = fitNames[k]
+            v.textSize = 14f
+            v.setPadding(dp(16), dp(10), 0, dp(10))
+            v.setOnClickListener {
+                fit = k
+                sp().edit().putInt("fit", k).apply()
+                opts.visibility = View.GONE
+                paintFit(false)
+                applyMode(currentPage())
+            }
+            optViews.add(v)
+            opts.addView(v)
+        }
+        head.setOnClickListener {
+            val open = opts.visibility != View.VISIBLE
+            opts.visibility = if (open) View.VISIBLE else View.GONE
+            paintFit(open)
+        }
+        paintFit(false)
+        col.addView(head)
+        col.addView(opts)
         val sw = androidx.appcompat.widget.SwitchCompat(this)
-        sw.text = "在图片上显示想法"
+        sw.text = "显示想法"
         sw.setTextColor(Pal.text)
         sw.isChecked = showThoughts
         sw.setOnCheckedChangeListener { _, on ->
@@ -866,8 +903,7 @@ class ComicActivity : AppCompatActivity() {
             sp().edit().putBoolean("thoughts", on).apply()
             refreshBoxes()
         }
-        col.addView(sw)
-        col.addView(label("跨页合并"))
+        col.addView(label(""))
         val sp2 = androidx.appcompat.widget.SwitchCompat(this)
         sp2.text = "合并当前页与下一页(仅翻页模式)"
         sp2.setTextColor(Pal.text)
@@ -878,8 +914,8 @@ class ComicActivity : AppCompatActivity() {
             if (on && mode == 0) Toast.makeText(this, "竖向连续模式不需要合并;切换到翻页模式后生效", Toast.LENGTH_LONG).show()
             applyMode(currentPage())
         }
+        sp2.setPadding(0, dp(10), 0, dp(10))
         col.addView(sp2)
-        col.addView(label("屏幕方向"))
         val rot = androidx.appcompat.widget.SwitchCompat(this)
         rot.text = "解除竖屏锁定(允许横屏阅读)"
         rot.setTextColor(Pal.text)
@@ -888,7 +924,10 @@ class ComicActivity : AppCompatActivity() {
             gsp().edit().putBoolean("rotate", on).apply()
             requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
+        rot.setPadding(0, dp(10), 0, dp(10))
         col.addView(rot)
+        sw.setPadding(0, dp(10), 0, dp(10))
+        col.addView(sw)
         return sv
     }
 
@@ -919,7 +958,6 @@ class ComicActivity : AppCompatActivity() {
             } else Toast.makeText(this, "请输入 1 到 " + names.size + " 之间的页码", Toast.LENGTH_SHORT).show()
         }
         row.addView(go)
-        col.addView(row)
         val lv = ListView(this)
         lv.divider = null
         lv.adapter = themedAdapter(names.indices.map { (it + 1).toString() + "   " + pageLabel(it) })
@@ -1024,11 +1062,33 @@ class ComicActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageHolder {
             val root = FrameLayout(parent.context)
-            root.layoutParams = RecyclerView.LayoutParams(-1, if (mode == 0) -2 else -1)
+            val wrapH = mode == 0 && (fit == 0 || fit == 4)
+            root.layoutParams = RecyclerView.LayoutParams(-1, if (wrapH) -2 else -1)
             val iv = ImageView(parent.context)
-            iv.scaleType = ImageView.ScaleType.FIT_CENTER
-            if (mode == 0) iv.adjustViewBounds = true
-            root.addView(iv, FrameLayout.LayoutParams(-1, if (mode == 0) -2 else -1))
+            when (fit) {
+                0 -> {
+                    iv.scaleType = ImageView.ScaleType.CENTER
+                    root.addView(iv, FrameLayout.LayoutParams(-1, if (mode == 0) -2 else -1))
+                }
+                1 -> {
+                    iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                    root.addView(iv, FrameLayout.LayoutParams(-1, -1))
+                }
+                2 -> {
+                    iv.scaleType = ImageView.ScaleType.FIT_CENTER
+                    root.addView(iv, FrameLayout.LayoutParams(-1, -1))
+                }
+                3 -> {
+                    iv.scaleType = ImageView.ScaleType.FIT_CENTER
+                    iv.adjustViewBounds = true
+                    root.addView(iv, FrameLayout.LayoutParams(-2, -1, Gravity.CENTER_HORIZONTAL))
+                }
+                else -> {
+                    iv.scaleType = ImageView.ScaleType.FIT_CENTER
+                    iv.adjustViewBounds = true
+                    root.addView(iv, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
+                }
+            }
             val ov = FrameLayout(parent.context)
             root.addView(ov, FrameLayout.LayoutParams(-1, -1))
             ov.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->

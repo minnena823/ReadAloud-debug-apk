@@ -24,6 +24,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var body: LinearLayout
     private lateinit var scroll: ScrollView
     private var page = "hub"
+    private var fitOpen = false
     private var entry = "hub"
 
     override fun onCreate(b: Bundle?) {
@@ -60,6 +61,11 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun goBack() {
+        if (page == "lockcover") {
+            page = "view"
+            render()
+            return
+        }
         if (page != entry) {
             page = entry
             render()
@@ -146,6 +152,7 @@ class SettingsActivity : AppCompatActivity() {
             "read" -> readPage()
             "listen" -> listenPage()
             "view" -> viewPage()
+            "lockcover" -> lockCoverPage()
             "errors" -> errorsPage()
             else -> hubPage()
         }
@@ -191,23 +198,28 @@ class SettingsActivity : AppCompatActivity() {
         titleTv.text = "视图设置"
         body.addView(switchRow("书架使用网格视图", Prefs.view == 0) { on -> Prefs.view = if (on) 0 else 1 })
         body.addView(switchRow("通知栏显示作者", SettingsHub.notifAuthor(this)) { on -> SettingsHub.setNotifAuthor(this, on) })
-        body.addView(switchRow("状态栏显示播放图标(关闭后顶部不再出现图标)", SettingsHub.statusIcon(this)) { on ->
-            SettingsHub.setStatusIcon(this, on)
-            Toast.makeText(this, "下次开始朗读时生效;若没变化,请在系统通知设置里把「朗读」类别重置", Toast.LENGTH_LONG).show()
-        })
         body.addView(switchRow("通知栏显示播放按键", SettingsHub.notifBar(this)) { on ->
             SettingsHub.setNotifBar(this, on)
             SpeakService.instance?.let { startService(Intent(this, SpeakService::class.java).setAction("fav_refresh")) }
         })
+        body.addView(row("锁屏封面", "›") {
+            page = "lockcover"
+            render()
+        })
+    }
+
+    private fun lockCoverPage() {
+        titleTv.text = "锁屏封面"
         val shapes = arrayOf("唱片圆框", "圆形封面", "圆角方框", "直角方框")
-        body.addView(row("锁屏封面形状", shapes[SettingsHub.lockShape(this).coerceIn(0, 3)]) {
-            AlertDialog.Builder(this).setTitle("锁屏封面形状").setSingleChoiceItems(shapes, SettingsHub.lockShape(this)) { d, w ->
+        body.addView(row("封面形状", shapes[SettingsHub.lockShape(this).coerceIn(0, 3)]) {
+            AlertDialog.Builder(this).setTitle("封面形状").setSingleChoiceItems(shapes, SettingsHub.lockShape(this)) { d, w ->
                 SettingsHub.setLockShape(this, w)
                 d.dismiss()
                 render()
             }.show()
         })
-        body.addView(switchRow("锁屏显示封面图", SettingsHub.lockCover(this)) { on -> SettingsHub.setLockCover(this, on) })
+        body.addView(switchRow("封面转动(仅圆形)", SettingsHub.lockSpin(this)) { on -> SettingsHub.setLockSpin(this, on) })
+        body.addView(switchRow("显示封面图", SettingsHub.lockCover(this)) { on -> SettingsHub.setLockCover(this, on) })
     }
 
     private fun readPage() {
@@ -287,6 +299,21 @@ class SettingsActivity : AppCompatActivity() {
                 render()
             }.show()
         })
+        val fitNames = arrayOf("原始大小", "布满整个窗口", "符合窗口大小", "符合窗口高度", "符合窗口宽度")
+        val curFit = g.getInt("fit", 4).coerceIn(0, 4)
+        body.addView(row("图片展示", fitNames[curFit] + (if (fitOpen) "  ▴" else "  ▾")) {
+            fitOpen = !fitOpen
+            render()
+        })
+        if (fitOpen) {
+            for (i in fitNames.indices) {
+                body.addView(row(fitNames[i], if (i == curFit) "✓" else null) {
+                    g.edit().putInt("fit", i).apply()
+                    fitOpen = false
+                    render()
+                }.also { it.setPadding(dp(20), dp(12), 0, dp(12)) })
+            }
+        }
         body.addView(tv("已单独设置过的漫画以它自己的设置为准。", 12f, Pal.sub).also { it.setPadding(0, dp(6), 0, 0) })
     }
 
