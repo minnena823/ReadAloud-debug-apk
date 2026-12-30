@@ -284,6 +284,7 @@ class ReportDialog(private val act: AppCompatActivity) {
         content.addView(grid)
 
         rankRows(section("最爱 CP · 前三"), rankBy(y, { listOf(it.cp) }, 3))
+        rankRows(section("最爱原作 · 前三"), rankBy(y, { listOf(it.extra[BookInfo.WORK] ?: "") }, 3))
         val top = y.books.entries.mapNotNull { e ->
             val b = Store.books.firstOrNull { it.id == e.key } ?: return@mapNotNull null
             Triple(b.title, e.value.plays, e.value.ms)
