@@ -272,14 +272,29 @@ object RichText {
         return f
     }
 
-    fun parseCss(css: String): Map<String, Int> {
+    fun parseCss(css0: String): Map<String, Int> {
         val out = HashMap<String, Int>()
-        for (m in Regex("([^{}]+)\\{([^}]*)}").findAll(css)) {
-            val f = cssFlags(m.groupValues[2])
+        val s = css0.replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
+        var i = 0
+        while (true) {
+            val a = s.indexOf('{', i)
+            if (a < 0) break
+            val b = s.indexOf('}', a)
+            if (b < 0) break
+            val sel = s.substring(i, a)
+            val decl = s.substring(a + 1, b)
+            i = b + 1
+            val f = cssFlags(decl)
             if (f == 0) continue
-            for (sel in m.groupValues[1].split(',')) {
-                val c = Regex("^\\s*[a-zA-Z0-9]*\\.([A-Za-z0-9_\\-]+)\\s*$").find(sel) ?: continue
-                out[c.groupValues[1]] = (out[c.groupValues[1]] ?: 0) or f
+            for (part in sel.split(',')) {
+                val p = part.trim()
+                val dot = p.lastIndexOf('.')
+                if (dot < 0) continue
+                val name = p.substring(dot + 1).trim()
+                val tag = p.substring(0, dot)
+                if (name.isNotEmpty() && name.all { it.isLetterOrDigit() || it == '_' || it == '-' } && tag.all { it.isLetterOrDigit() }) {
+                    out[name] = (out[name] ?: 0) or f
+                }
             }
         }
         return out
@@ -444,14 +459,22 @@ object EpubStyles {
         }
         val html = read(z, path) ?: ""
         val classes = HashMap<String, Int>()
-        for (m in Regex("(?is)<style\\b[^>]*>(.*?)</style>").findAll(html)) classes.putAll(RichText.parseCss(m.groupValues[1]))
+        for (m in Regex("(?is)<style\\b[^>]*>(.*?)</style>").findAll(html)) {
+            try {
+                classes.putAll(RichText.parseCss(m.groupValues[1]))
+            } catch (e: Throwable) {
+            }
+        }
         val dir = path.substringBeforeLast('/', "")
         for (m in Regex("(?i)<link\\b[^>]*>").findAll(html)) {
             if (!attr(m.value, "rel").lowercase().contains("stylesheet")) continue
             val href = attr(m.value, "href")
             if (href.isEmpty()) continue
             val cp = norm((if (dir.isEmpty()) "" else "$dir/") + Uri.decode(href.substringBefore('#')))
-            read(z, cp)?.let { classes.putAll(RichText.parseCss(it)) }
+            try {
+                read(z, cp)?.let { classes.putAll(RichText.parseCss(it)) }
+            } catch (e: Throwable) {
+            }
         }
         val r = RichText.htmlToRich(html, classes)
         synchronized(docs) {
@@ -503,6 +526,7 @@ object EpubStyles {
             }
         } catch (e: Throwable) {
             res = null
+            diagErr(book, e)
         }
         if (res == null && anyStyled) diag(book, ch, paras)
         synchronized(cache) {
@@ -513,6 +537,16 @@ object EpubStyles {
     }
 
     private val reported = HashSet<String>()
+
+    private fun diagErr(book: Book, e: Throwable) {
+        try {
+            synchronized(reported) {
+                if (!reported.add("err" + book.id)) return
+            }
+            Voices.appCtx?.let { Voices.recordError(it, "文字样式解析出错", "书:" + book.title + "\n" + e.javaClass.simpleName + ":" + (e.message ?: "")) }
+        } catch (x: Throwable) {
+        }
+    }
 
     private fun diag(book: Book, ch: Int, paras: List<String>) {
         try {

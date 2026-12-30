@@ -262,6 +262,7 @@ object ComicExport {
                                     bmp.recycle()
                                 }
                             }
+                            Unit
                         }
                         ok++
                     }

@@ -241,11 +241,11 @@ object EdgeTts {
         var last: Exception? = null
         val cid = UUID.randomUUID().toString().replace("-", "")
         val targets = listOf(
-            Pair("api.msedgeservices.com", "/tts/cognitiveservices/websocket/v1?Ocp-Apim-Subscription-Key=$TOKEN&ConnectionId=$cid"),
+            Pair("api.msedgeservices.com", "/tts/cognitiveservices/websocket/v1?Ocp-Apim-Subscription-Key=$TOKEN&Sec-MS-GEC=${gec()}&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=$cid"),
             Pair("speech.platform.bing.com", "/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=$TOKEN&Sec-MS-GEC=${gec()}&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=$cid")
         )
         for ((host, path) in targets) {
-            val ws = MiniWs(host, path, mapOf("Origin" to "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold", "User-Agent" to UA, "Pragma" to "no-cache", "Cache-Control" to "no-cache"))
+            val ws = MiniWs(host, path, mapOf("Origin" to "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold", "User-Agent" to UA, "Pragma" to "no-cache", "Cache-Control" to "no-cache", "Cookie" to "muid=" + UUID.randomUUID().toString().replace("-", "").uppercase() + ";"))
             try {
                 ws.connect()
                 ws.sendText("X-Timestamp:" + ts() + "\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n" +
