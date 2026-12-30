@@ -136,8 +136,6 @@ class AboutActivity : AppCompatActivity() {
         val c1 = card()
         c1.addView(row("应用名称", "书叶集 Vleaf"))
         c1.addView(divider())
-        c1.addView(row("包名", packageName))
-        c1.addView(divider())
         c1.addView(row("版本", ver))
         col.addView(c1)
 
@@ -145,14 +143,9 @@ class AboutActivity : AppCompatActivity() {
         c2.addView(row("报错记录", "查看  ›") {
             startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "errors"))
         })
+        c2.addView(divider())
+        c2.addView(row("清除缓存", "›") { SettingsHub.clearCache(this) })
         col.addView(c2)
-
-        val c3 = card()
-        val t3 = tv("朗读引擎:系统语音、sherpa-onnx、piper-plus,以及 Edge TTS 等在线音库。", 13f, Pal.sub)
-        t3.setLineSpacing(0f, 1.25f)
-        t3.setPadding(dp(18), dp(15), dp(18), dp(15))
-        c3.addView(t3)
-        col.addView(c3)
 
         col.addView(View(this), LinearLayout.LayoutParams(-1, dp(32)))
         sv.addView(col)

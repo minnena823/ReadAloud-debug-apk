@@ -63,9 +63,6 @@ def finish():
 
 # 2. 定时关闭:朗读设置里全部删除,放到阅读页「设置」最底部
 remove_all("SettingsUi.kt", "box.addView(sleepBlock(act))", "朗读设置里去掉定时关闭", "fun listen(")
-patch("SettingsUi.kt", """present(dlg, box, false)""", """box.addView(sleepBlock(act))
-present(dlg, box, false)""", "阅读设置最底部加定时关闭")
-
 # 1. 排版:改成逐行填满的断行方式
 patch("ReaderActivity.kt", """txt.breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY""",
       """txt.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE""", "断行策略改为逐行填满")
@@ -109,19 +106,4 @@ if (svc?.listener === this) svc?.listener = null""", """override fun onDestroy()
 if (this::book.isInitialized) SpeakCfg.leave(this, book.id)
 if (svc?.listener === this) svc?.listener = null""", "退出书时恢复默认设置")
 
-# 6. 主页 9 本书完整显示
-patch("MainActivity.kt", """h.card.layoutParams = clp""", """h.card.layoutParams = clp
-if (!inPanel && gridMode() && list.height > 0) {
-val availH = list.height - list.paddingTop - list.paddingBottom
-val chPx = ((availH - h.itemView.context.dp(104)) / 3).coerceIn(h.itemView.context.dp(90), h.itemView.context.dp(170))
-val gl = h.card.layoutParams
-gl.height = chPx
-gl.width = (chPx * 0.72f).toInt()
-h.card.layoutParams = gl
-val il = h.itemView.layoutParams
-if (il != null) {
-il.height = ViewGroup.LayoutParams.WRAP_CONTENT
-h.itemView.layoutParams = il
-}
-}""", "主页三行封面完整显示")
 finish()
