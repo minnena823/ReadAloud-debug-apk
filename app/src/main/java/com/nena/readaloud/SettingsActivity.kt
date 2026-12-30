@@ -191,6 +191,10 @@ class SettingsActivity : AppCompatActivity() {
         titleTv.text = "视图设置"
         body.addView(switchRow("书架使用网格视图", Prefs.view == 0) { on -> Prefs.view = if (on) 0 else 1 })
         body.addView(switchRow("通知栏显示作者", SettingsHub.notifAuthor(this)) { on -> SettingsHub.setNotifAuthor(this, on) })
+        body.addView(switchRow("状态栏显示播放图标(关闭后顶部不再出现图标)", SettingsHub.statusIcon(this)) { on ->
+            SettingsHub.setStatusIcon(this, on)
+            Toast.makeText(this, "下次开始朗读时生效;若没变化,请在系统通知设置里把「朗读」类别重置", Toast.LENGTH_LONG).show()
+        })
         body.addView(switchRow("通知栏显示播放按键", SettingsHub.notifBar(this)) { on ->
             SettingsHub.setNotifBar(this, on)
             SpeakService.instance?.let { startService(Intent(this, SpeakService::class.java).setAction("fav_refresh")) }

@@ -294,6 +294,12 @@ class LockActivity : Activity() {
         }
         row.addView(fav)
         col.addView(row, LinearLayout.LayoutParams(-1, dp(76)))
+        val chap = LinearLayout(this)
+        chap.gravity = Gravity.CENTER
+        chap.addView(textBtn("‹‹  上一章") { SpeakService.instance?.let { it.gotoChapter(it.chapter - 1) } })
+        chap.addView(View(this), LinearLayout.LayoutParams(dp(28), 1))
+        chap.addView(textBtn("下一章  ››") { SpeakService.instance?.let { it.gotoChapter(it.chapter + 1) } })
+        col.addView(chap, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(4) })
 
         listRow = LinearLayout(this)
         listRow.gravity = Gravity.CENTER

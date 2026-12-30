@@ -24,6 +24,9 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
@@ -158,6 +161,8 @@ class ZoomFrame(ctx: Context) : FrameLayout(ctx) {
     }
 }
 
+class BoxTag(val t: Bookmark, val xm: Int, val ym: Int)
+
 class PageHolder(val root: FrameLayout, val iv: ImageView, val ov: FrameLayout) : RecyclerView.ViewHolder(root)
 
 class ComicActivity : AppCompatActivity() {
@@ -173,6 +178,7 @@ class ComicActivity : AppCompatActivity() {
     private lateinit var pageTv: TextView
     private lateinit var markBtn: ImageView
     private lateinit var fab: ImageView
+    private lateinit var fabL: ImageView
     private lateinit var panel: LinearLayout
     private lateinit var showItem: TextView
     private lateinit var editBar: LinearLayout
@@ -182,6 +188,8 @@ class ComicActivity : AppCompatActivity() {
     private var showThoughts = true
     private var overlayOn = true
     private var editing = false
+    private var spread = false
+    private val spreadOn: Boolean get() = spread && mode != 0
     private var screenW = 1080
     private var lastSaved = -1
     private val snapshot = HashMap<String, Triple<String, Int, Int>>()
@@ -230,6 +238,8 @@ class ComicActivity : AppCompatActivity() {
         val s = sp()
         mode = s.getInt("mode", gsp().getInt("mode", 0))
         showThoughts = s.getBoolean("thoughts", true)
+        spread = s.getBoolean("spread", false)
+        requestedOrientation = if (gsp().getBoolean("rotate", false)) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
         val root = FrameLayout(this)
@@ -290,7 +300,7 @@ class ComicActivity : AppCompatActivity() {
         bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.VERTICAL
         bottom.setBackgroundColor(0xB3000000.toInt())
-        bottom.setPadding(dp(18), dp(10), dp(76), dp(20))
+        bottom.setPadding(dp(76), dp(10), dp(76), dp(20))
         pageTv = TextView(this)
         pageTv.setTextColor(0xCCFFFFFF.toInt())
         pageTv.textSize = 12f
@@ -319,6 +329,16 @@ class ComicActivity : AppCompatActivity() {
         }
         root.addView(fab, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END).also {
             it.rightMargin = dp(16)
+            it.bottomMargin = dp(20)
+        })
+        fabL = iconBtn(R.drawable.ic_toc) { tocSheet() }
+        fabL.setPadding(dp(12), dp(12), dp(12), dp(12))
+        fabL.background = GradientDrawable().also {
+            it.shape = GradientDrawable.OVAL
+            it.setColor(0xE61C1C1E.toInt())
+        }
+        root.addView(fabL, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.START).also {
+            it.leftMargin = dp(16)
             it.bottomMargin = dp(20)
         })
 
@@ -406,13 +426,17 @@ class ComicActivity : AppCompatActivity() {
         top.visibility = v
         bottom.visibility = v
         fab.visibility = v
+        fabL.visibility = v
         if (!on) panel.visibility = View.GONE
     }
 
-    private fun currentPage(): Int {
+    private fun currentPos(): Int {
         val p = lm.findFirstVisibleItemPosition()
         return if (p < 0) 0 else p
     }
+
+    private fun currentPage(): Int = if (spreadOn) currentPos() * 2 else currentPos()
+    private fun posOfPage(p: Int): Int = if (spreadOn) p / 2 else p
 
     private fun applyMode(page: Int) {
         rv.onFlingListener = null
@@ -422,22 +446,23 @@ class ComicActivity : AppCompatActivity() {
         zoom.both = mode != 0
         rv.adapter = PageAdapter()
         zoom.applyLayout()
-        lm.scrollToPositionWithOffset(page, 0)
+        lm.scrollToPositionWithOffset(posOfPage(page), 0)
         updatePage()
     }
 
     private fun goTo(p: Int) {
-        lm.scrollToPositionWithOffset(p.coerceIn(0, maxOf(0, names.size - 1)), 0)
+        lm.scrollToPositionWithOffset(posOfPage(p.coerceIn(0, maxOf(0, names.size - 1))), 0)
     }
 
     private fun step(d: Int) {
-        val n = (currentPage() + d).coerceIn(0, maxOf(0, names.size - 1))
+        val cnt = rv.adapter?.itemCount ?: names.size
+        val n = (currentPos() + d).coerceIn(0, maxOf(0, cnt - 1))
         rv.smoothScrollToPosition(n)
     }
 
     private fun updatePage() {
         val p = currentPage()
-        pageTv.text = pageLabel(p) + "  " + (p + 1) + " / " + names.size
+        pageTv.text = (if (spreadOn) "第" + (p + 1) + "-" + minOf(p + 2, names.size) + "页" else pageLabel(p)) + "  " + (p + 1) + " / " + names.size
         if (!seek.isPressed) seek.progress = p
         markBtn.setColorFilter(if (bookmarksOf().any { it.chapter == p }) 0xFFFFC400.toInt() else Color.WHITE)
         val b = book ?: return
@@ -450,21 +475,28 @@ class ComicActivity : AppCompatActivity() {
 
     private fun refreshBoxes() {
         refreshPanelText()
-        rv.adapter?.notifyDataSetChanged()
+        for (i in 0 until rv.childCount) {
+            val h = rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder ?: continue
+            val pos = h.adapterPosition
+            if (pos >= 0) fillBoxes(h, pos)
+        }
     }
 
     // ---------- 输入框(与标题左右对齐) ----------
     private fun inputDialog(title: String, hint: String, init: String, multi: Boolean, ok: (String) -> Unit) {
         val box = FrameLayout(this)
-        box.setPadding(dp(24), dp(8), dp(24), 0)
+        box.setPadding(dp(24), dp(4), dp(24), 0)
         val et = EditText(this)
         et.setText(init)
         et.setSelection(init.length)
         et.hint = hint
         et.textSize = 15f
+        et.setPadding(0, dp(12), 0, dp(10))
+        et.gravity = Gravity.BOTTOM or Gravity.START
+        et.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF1F7A6D.toInt())
         if (multi) {
-            et.minLines = 3
-            et.gravity = Gravity.TOP
+            et.minLines = 1
+            et.maxLines = 5
         } else {
             et.setSingleLine()
         }
@@ -488,6 +520,10 @@ class ComicActivity : AppCompatActivity() {
 
     // ---------- 想法 ----------
     private fun newThought(text: String) {
+        if (spreadOn) {
+            Toast.makeText(this, "跨页合并时不能添加想法,请先在设置里关闭", Toast.LENGTH_LONG).show()
+            return
+        }
         val p = currentPage()
         val v = lm.findViewByPosition(p)
         var fy = 0.5f
@@ -502,6 +538,10 @@ class ComicActivity : AppCompatActivity() {
 
     private fun enterEdit(refresh: Boolean = true) {
         if (editing) return
+        if (spreadOn) {
+            Toast.makeText(this, "跨页合并时不能编辑想法,请先在设置里关闭", Toast.LENGTH_LONG).show()
+            return
+        }
         editing = true
         snapshot.clear()
         newIds.clear()
@@ -561,12 +601,12 @@ class ComicActivity : AppCompatActivity() {
             val gap = dp(4).toFloat()
             for (k in 0 until ov.childCount) {
                 val tv = ov.getChildAt(k)
-                val t = tv.tag as? Bookmark ?: continue
+                val tg = tv.tag as? BoxTag ?: continue
                 if (tv.width == 0) continue
                 val maxX = maxOf(0f, (ov.width - tv.width).toFloat())
                 val maxY = maxOf(0f, (ov.height - tv.height).toFloat())
-                var x = ((t.start / 1000f) * ov.width - tv.width / 2f).coerceIn(0f, maxX)
-                var y = ((t.end / 1000f) * ov.height - tv.height / 2f).coerceIn(0f, maxY)
+                var x = ((tg.xm / 1000f) * ov.width - tv.width / 2f).coerceIn(0f, maxX)
+                var y = ((tg.ym / 1000f) * ov.height - tv.height / 2f).coerceIn(0f, maxY)
                 val r = free(x, y, tv.width.toFloat(), tv.height.toFloat(), maxX, maxY, placed, gap)
                 x = r.first
                 y = r.second
@@ -599,7 +639,15 @@ class ComicActivity : AppCompatActivity() {
     private fun fillBoxes(h: PageHolder, pos: Int) {
         h.ov.removeAllViews()
         if (!showThoughts) return
-        for (t in thoughtsOf(pos)) {
+        val pages = if (spreadOn) listOf(pos * 2, pos * 2 + 1) else listOf(pos)
+        val list = ArrayList<Pair<Bookmark, Int>>()
+        for (pg in pages) for (t in thoughtsOf(pg)) {
+            val first = pg % 2 == 0
+            val leftHalf = if (mode == 2) !first else first
+            val xm = if (!spreadOn) t.start else (if (leftHalf) 0 else 500) + t.start / 2
+            list.add(Pair(t, xm))
+        }
+        for ((t, xm) in list) {
             val tv = TextView(this)
             tv.text = t.memo
             tv.textSize = 12f
@@ -613,7 +661,7 @@ class ComicActivity : AppCompatActivity() {
                 it.cornerRadius = dp(14).toFloat()
                 if (editing) it.setStroke(dp(1), 0xFF9FD8CE.toInt())
             }
-            tv.tag = t
+            tv.tag = BoxTag(t, xm, t.end)
             tv.setOnClickListener { if (!editing) thoughtMenu(t) }
             var sx = 0f
             var sy = 0f
@@ -669,7 +717,7 @@ class ComicActivity : AppCompatActivity() {
     }
 
     // ---------- 右下角设置(分页) ----------
-    private fun themedAdapter(items: List<String>): ArrayAdapter<String> = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
+    private fun themedAdapter(items: List<CharSequence>): ArrayAdapter<CharSequence> = object : ArrayAdapter<CharSequence>(this, android.R.layout.simple_list_item_1, items) {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val v = super.getView(position, convertView, parent) as TextView
             v.setTextColor(Pal.text)
@@ -687,20 +735,40 @@ class ComicActivity : AppCompatActivity() {
             it.setColor(Pal.bg)
             it.cornerRadii = floatArrayOf(dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), 0f, 0f, 0f, 0f)
         }
+        val tt = TextView(this)
+        tt.text = "漫画设置"
+        tt.textSize = 16f
+        tt.setTextColor(Pal.text)
+        tt.setPadding(dp(24), dp(18), dp(24), dp(4))
+        rootV.addView(tt)
+        val content = FrameLayout(this)
+        content.addView(settingsPane())
+        rootV.addView(content, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.55f).toInt()))
+        dlg.setContentView(rootV)
+        dlg.show()
+    }
+
+    private fun tocSheet() {
+        val dlg = BottomSheetDialog(this)
+        val rootV = LinearLayout(this)
+        rootV.orientation = LinearLayout.VERTICAL
+        rootV.background = GradientDrawable().also {
+            it.setColor(Pal.bg)
+            it.cornerRadii = floatArrayOf(dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), 0f, 0f, 0f, 0f)
+        }
         val tabs = TabLayout(this)
         tabs.setBackgroundColor(Color.TRANSPARENT)
         tabs.setTabTextColors(Pal.sub, Pal.accent)
         tabs.setSelectedTabIndicatorColor(Pal.accent)
-        for (n in listOf("设置", "目录", "书签", "想法")) tabs.addTab(tabs.newTab().setText(n))
+        for (n in listOf("目录", "书签", "想法")) tabs.addTab(tabs.newTab().setText(n))
         rootV.addView(tabs, LinearLayout.LayoutParams(-1, -2))
         val content = FrameLayout(this)
         rootV.addView(content, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.55f).toInt()))
         fun fill(i: Int) {
             content.removeAllViews()
             when (i) {
-                0 -> content.addView(settingsPane())
-                1 -> content.addView(tocPane(dlg))
-                2 -> content.addView(listPane(dlg, true))
+                0 -> content.addView(tocPane(dlg))
+                1 -> content.addView(listPane(dlg, true))
                 else -> content.addView(listPane(dlg, false))
             }
         }
@@ -799,6 +867,28 @@ class ComicActivity : AppCompatActivity() {
             refreshBoxes()
         }
         col.addView(sw)
+        col.addView(label("跨页合并"))
+        val sp2 = androidx.appcompat.widget.SwitchCompat(this)
+        sp2.text = "合并当前页与下一页(仅翻页模式)"
+        sp2.setTextColor(Pal.text)
+        sp2.isChecked = spread
+        sp2.setOnCheckedChangeListener { _, on ->
+            spread = on
+            sp().edit().putBoolean("spread", on).apply()
+            if (on && mode == 0) Toast.makeText(this, "竖向连续模式不需要合并;切换到翻页模式后生效", Toast.LENGTH_LONG).show()
+            applyMode(currentPage())
+        }
+        col.addView(sp2)
+        col.addView(label("屏幕方向"))
+        val rot = androidx.appcompat.widget.SwitchCompat(this)
+        rot.text = "解除竖屏锁定(允许横屏阅读)"
+        rot.setTextColor(Pal.text)
+        rot.isChecked = gsp().getBoolean("rotate", false)
+        rot.setOnCheckedChangeListener { _, on ->
+            gsp().edit().putBoolean("rotate", on).apply()
+            requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        col.addView(rot)
         return sv
     }
 
@@ -855,7 +945,7 @@ class ComicActivity : AppCompatActivity() {
         val lv = ListView(this)
         lv.divider = null
         lv.adapter = themedAdapter(items.map {
-            if (bookmarks) it.note + "   ·   第" + (it.chapter + 1) + "页" else it.memo + "\n┃ " + it.note + " · 第" + (it.chapter + 1) + "页"
+            if (bookmarks) it.note + "   ·   第" + (it.chapter + 1) + "页" else QuoteUtil.withQuote(this, it.memo, it.note + " · 第" + (it.chapter + 1) + "页")
         })
         lv.setOnItemClickListener { _, _, pos, _ ->
             goTo(items[pos].chapter)
@@ -887,6 +977,30 @@ class ComicActivity : AppCompatActivity() {
         return lv
     }
 
+    private fun cachedDecode(i: Int): Bitmap? {
+        cache.get(i)?.let { return it }
+        val b = decode(i)
+        if (b != null) cache.put(i, b)
+        return b
+    }
+
+    private fun composeSpread(pos: Int): Bitmap? {
+        val a = cachedDecode(pos * 2) ?: return null
+        val b = if (pos * 2 + 1 < names.size) cachedDecode(pos * 2 + 1) else null
+        if (b == null) return a
+        val left = if (mode == 2) b else a
+        val right = if (mode == 2) a else b
+        val h = minOf(maxOf(left.height, right.height), 3000)
+        val lw = left.width * h / left.height
+        val rw = right.width * h / right.height
+        val out = Bitmap.createBitmap(lw + rw, h, Bitmap.Config.RGB_565)
+        val cv = Canvas(out)
+        cv.drawColor(Color.BLACK)
+        cv.drawBitmap(left, null, Rect(0, 0, lw, h), null)
+        cv.drawBitmap(right, null, Rect(lw, 0, lw + rw, h), null)
+        return out
+    }
+
     private fun decode(i: Int): Bitmap? {
         return try {
             val z = zip ?: return null
@@ -906,7 +1020,7 @@ class ComicActivity : AppCompatActivity() {
     }
 
     inner class PageAdapter : RecyclerView.Adapter<PageHolder>() {
-        override fun getItemCount(): Int = names.size
+        override fun getItemCount(): Int = if (spreadOn) (names.size + 1) / 2 else names.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageHolder {
             val root = FrameLayout(parent.context)
@@ -926,7 +1040,8 @@ class ComicActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: PageHolder, pos: Int) {
             h.iv.tag = pos
             fillBoxes(h, pos)
-            val c = cache.get(pos)
+            val key = if (spreadOn) 1_000_000 + pos else pos
+            val c = cache.get(key)
             if (c != null) {
                 h.iv.minimumHeight = 0
                 h.iv.setImageBitmap(c)
@@ -935,8 +1050,8 @@ class ComicActivity : AppCompatActivity() {
             h.iv.setImageDrawable(null)
             if (mode == 0) h.iv.minimumHeight = (screenW * 1.4f * zoom.scale).toInt()
             exec.execute {
-                val bmp = decode(pos)
-                if (bmp != null) cache.put(pos, bmp)
+                val bmp = if (spreadOn) composeSpread(pos) else decode(pos)
+                if (bmp != null) cache.put(key, bmp)
                 ui.post {
                     if (h.iv.tag == pos && bmp != null) {
                         h.iv.minimumHeight = 0
@@ -946,6 +1061,12 @@ class ComicActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        screenW = resources.displayMetrics.widthPixels
+        zoom.applyLayout()
     }
 
     override fun onBackPressed() {

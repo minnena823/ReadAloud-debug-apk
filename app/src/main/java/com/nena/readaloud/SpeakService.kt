@@ -35,6 +35,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
 
     companion object {
         const val CH = "speak2"
+        const val CH_MIN = "speak_min"
         const val NID = 11
         const val A_START = "start"
         const val A_TOGGLE = "toggle"
@@ -135,6 +136,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             ch.setShowBadge(false)
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+            val chMin = NotificationChannel(CH_MIN, "朗读(不在状态栏显示图标)", NotificationManager.IMPORTANCE_MIN)
+            chMin.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            chMin.setShowBadge(false)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(chMin)
         }
         try {
             registerReceiver(object : android.content.BroadcastReceiver() {
@@ -350,7 +355,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         updateSession()
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH) else Notification.Builder(this)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, if (SettingsHub.statusIcon(this)) CH else CH_MIN) else Notification.Builder(this)
         val fav = book?.favorite == true
         val bar = SettingsHub.notifBar(this)
         b.setSmallIcon(R.drawable.ic_stat_logo)
@@ -604,14 +609,23 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         if (plActive) buildOrder(plOrder[plPos])
     }
 
+    private fun playableAt(i: Int): Boolean {
+        val idx = plOrder.getOrNull(i) ?: return false
+        val id = plIds.getOrNull(idx)
+        val b = Store.books.firstOrNull { it.id == id }
+        return b != null && b.type != "comic"
+    }
+
     fun plNext(auto: Boolean = false) {
         if (!plActive) return
         if (auto && Prefs.plMode == 2) {
             playPos(plPos)
             return
         }
-        if (plPos + 1 < plOrder.size) {
-            playPos(plPos + 1)
+        var n = plPos + 1
+        while (n < plOrder.size && !playableAt(n)) n++
+        if (n < plOrder.size) {
+            playPos(n)
         } else {
             Toast.makeText(this, if (auto) "书单播放完毕" else "已经是最后一本", Toast.LENGTH_SHORT).show()
             if (auto) plStop()
@@ -620,7 +634,9 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
 
     fun plPrev() {
         if (!plActive) return
-        playPos(if (plPos > 0) plPos - 1 else plPos)
+        var n = plPos - 1
+        while (n >= 0 && !playableAt(n)) n--
+        playPos(if (n >= 0) n else plPos)
     }
 
     fun queueNext(id: String): Boolean {
@@ -815,7 +831,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                         }
                         val sr = r.second
                         val audio = when (kind) {
-                            1 -> Voices.polish(r.first, sr, false, 0, 60, 0.004f)
+                            1 -> PauseFix.insert(Voices.polish(r.first, sr, false, 0, 60, 0.004f), sr, st, speed)
                             2 -> Voices.stretchTail(Voices.polish(r.first, sr, true, 30, 120, 0.002f), sr, Voices.tailStretch())
                             else -> r.first
                         }

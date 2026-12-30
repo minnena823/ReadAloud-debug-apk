@@ -17,6 +17,8 @@ object SettingsHub {
     fun setLockMode(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("lock_mode", on).apply()
     fun notifAuthor(ctx: Context): Boolean = sp(ctx).getBoolean("notif_author", true)
     fun setNotifAuthor(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("notif_author", on).apply()
+    fun statusIcon(ctx: Context): Boolean = sp(ctx).getBoolean("status_icon", true)
+    fun setStatusIcon(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("status_icon", on).apply()
     fun notifBar(ctx: Context): Boolean = sp(ctx).getBoolean("notif_bar", true)
     fun setNotifBar(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("notif_bar", on).apply()
     fun lockShape(ctx: Context): Int = sp(ctx).getInt("lock_shape", 0)

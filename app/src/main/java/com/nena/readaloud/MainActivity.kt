@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var page = 0
     private var sub = 0
     private var markColor = -1
+    private var chBtns: List<ImageView> = emptyList()
     private var thoughtCat = 0
 
     private fun isComicMark(mk: Bookmark): Boolean = Store.books.firstOrNull { it.id == mk.bookId }?.type == "comic"
@@ -79,6 +80,29 @@ class MainActivity : AppCompatActivity() {
         1 -> !isComicMark(mk)
         2 -> isComicMark(mk)
         else -> true
+    }
+
+    private fun markFilterRow(): LinearLayout {
+        val row = LinearLayout(this)
+        row.gravity = Gravity.CENTER_VERTICAL
+        fun chip(label: String, color: Int?, idx: Int, padH: Int) {
+            val t = TextView(this)
+            t.text = label
+            t.textSize = if (color != null) 18f else 13f
+            t.gravity = Gravity.CENTER
+            t.setTextColor(color ?: Pal.text)
+            t.setPadding(padH, dp(6), padH, dp(6))
+            if (idx == markColor) t.background = Pal.round((Pal.accent and 0x00FFFFFF) or 0x33000000, dp(14).toFloat())
+            t.setOnClickListener {
+                markColor = idx
+                rebuild()
+            }
+            row.addView(t, LinearLayout.LayoutParams(-2, -2).also { it.rightMargin = if (color != null) dp(2) else dp(6) })
+        }
+        chip("全部", null, -1, dp(12))
+        chip("漫画", null, -2, dp(12))
+        for (i in BM.colors.indices) chip("●", BM.colors[i], i, dp(14))
+        return row
     }
 
     private fun markChip(t: String, on: Boolean, click: () -> Unit): TextView {
@@ -324,8 +348,8 @@ class MainActivity : AppCompatActivity() {
                         h.itemView.setOnClickListener { toggleSel(b.id) }
                     } else {
                         h.star.visibility = View.VISIBLE
-                        h.star.setImageResource(if (b.favorite) R.drawable.ic_star_fill else R.drawable.ic_star)
-                        h.star.setColorFilter(if (b.favorite) 0xFFF5B301.toInt() else tint)
+                        h.star.setImageResource(if (b.favorite) R.drawable.ic_heart_fill else R.drawable.ic_heart)
+                        h.star.setColorFilter(if (b.favorite) 0xFFE53935.toInt() else tint)
                         h.star.setOnClickListener {
                             b.favorite = !b.favorite
                             Store.save()
@@ -348,7 +372,7 @@ class MainActivity : AppCompatActivity() {
                     if (thought) {
                         h.card.background = Pal.round(THOUGHT_BG, ctx.dp(4).toFloat())
                         h.title.text = r.mark.memo
-                        h.sub.text = "┃ " + r.mark.note + " · " + (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章")
+                        h.sub.text = QuoteUtil.quoteOnly(ctx, r.mark.note + " · " + (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章"))
                     } else {
                         val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
                         h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
@@ -986,9 +1010,18 @@ class MainActivity : AppCompatActivity() {
         miniPrev.setPadding(dp(9), dp(9), dp(9), dp(9))
         miniNext.setPadding(dp(9), dp(9), dp(9), dp(9))
         miniPlay.setPadding(dp(11), dp(11), dp(11), dp(11))
+        val chPrev = icon(R.drawable.ic_ch_prev, Pal.text, 34)
+        val chNext = icon(R.drawable.ic_ch_next, Pal.text, 34)
+        chPrev.setPadding(dp(7), dp(7), dp(7), dp(7))
+        chNext.setPadding(dp(7), dp(7), dp(7), dp(7))
+        chBtns = listOf(chPrev, chNext)
+        chPrev.setOnClickListener { SpeakService.instance?.let { it.gotoChapter(it.chapter - 1) } }
+        chNext.setOnClickListener { SpeakService.instance?.let { it.gotoChapter(it.chapter + 1) } }
+        miniBar.addView(chPrev, LinearLayout.LayoutParams(dp(34), dp(34)))
         miniBar.addView(miniPrev, LinearLayout.LayoutParams(dp(40), dp(40)))
         miniBar.addView(miniPlay, LinearLayout.LayoutParams(dp(52), dp(52)))
         miniBar.addView(miniNext, LinearLayout.LayoutParams(dp(40), dp(40)))
+        miniBar.addView(chNext, LinearLayout.LayoutParams(dp(34), dp(34)))
         val open = View.OnClickListener {
             SpeakService.instance?.book?.let { openBook(it, -1, -1) }
         }
@@ -1030,6 +1063,7 @@ class MainActivity : AppCompatActivity() {
         }
         miniPrev.setColorFilter(Pal.text)
         miniNext.setColorFilter(Pal.text)
+        for (c in chBtns) c.setColorFilter(Pal.text)
         miniPlay.setColorFilter(Pal.accent)
         miniPlay.setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
         val id = s.plCurrentId() ?: b.id
@@ -1191,8 +1225,8 @@ class MainActivity : AppCompatActivity() {
         val pm = PopupMenu(this, anchor)
         if (page == 0) {
             pm.menu.add(0, 1, 0, "切换视图")
-            pm.menu.add(0, 2, 1, "导入文件")
-            pm.menu.add(0, 3, 2, "扫描文件夹并导入")
+            pm.menu.add(0, 2, 1, "导入文档")
+            pm.menu.add(0, 3, 2, "扫描文件夹(文档)")
             pm.menu.add(0, 6, 3, "图片转漫画并导入")
             pm.menu.add(0, 7, 4, "文件夹转漫画并导入")
             pm.menu.add(0, 4, 5, "新建文件夹")
@@ -1359,14 +1393,7 @@ class MainActivity : AppCompatActivity() {
             1 -> for (b in sorted(Store.books.filter { it.favorite && matchSearch(it) })) rows.add(Row.B(b))
             2 -> {
                 markRow.removeAllViews()
-                markRow.addView(colorFilterRow(markColor, Pal.text, Pal.accent) {
-                    markColor = it
-                    rebuild()
-                })
-                markRow.addView(markChip("漫画", markColor == -2) {
-                    markColor = if (markColor == -2) -1 else -2
-                    rebuild()
-                })
+                markRow.addView(markFilterRow())
                 for (m in Store.bookmarks.filter {
                     it.color != THOUGHT_COLOR && catMatch(it) && markMatch(it)
                 }.sortedByDescending { it.time }) {
@@ -1392,7 +1419,7 @@ class MainActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged()
         empty.visibility = if (rows.isEmpty() && list.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         empty.text = when (tab) {
-            1 -> "还没有收藏\n点书封面下方的星标收藏"
+            1 -> "还没有收藏\n点书封面下方的心标收藏"
             2 -> if (q.isNotEmpty()) "没有找到相关书签" else "还没有书签\n阅读时长按选中文字即可添加"
             3 -> if (q.isNotEmpty()) "没有找到相关想法" else "还没有想法\n阅读时长按选中文字,点「想法」即可添加"
             4 -> "还没有阅读记录"
