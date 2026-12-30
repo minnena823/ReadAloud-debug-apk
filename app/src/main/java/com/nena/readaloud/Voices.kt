@@ -432,7 +432,7 @@ object Voices {
         arrayOf("en-GB-RyanNeural", "Edge Ryan 英式(男)", "en")
     )
 
-    fun edgeModels(): List<VoiceModel> = EDGE.map {
+    fun edgeModels(): List<VoiceModel> = EDGE.filter { !EdgeHide.hidden(it[0]) }.map {
         VoiceModel("online:edge:" + it[0], it[1], "online", listOf(it[2]), "在线", "Edge TTS · " + it[0] + "。免密钥,需要联网,朗读的文字会发送给微软。")
     }
 

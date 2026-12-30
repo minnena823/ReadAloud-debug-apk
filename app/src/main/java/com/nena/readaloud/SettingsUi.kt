@@ -200,6 +200,7 @@ object SettingsUi {
         r4.addView(b2)
         box.addView(r4)
 
+        box.addView(sleepBlock(act))
         present(dlg, box, false)
     }
 
@@ -337,7 +338,6 @@ object SettingsUi {
         renderLang()
         box.addView(chips)
 
-        box.addView(sleepBlock(act))
         box.addView(VoicePick.pauseBlock(act, Pal.accent, Pal.text, Pal.sub, Pal.card))
         box.addView(VoicePick.build(act, Pal.accent, Pal.text, Pal.sub, Pal.card))
         val row = LinearLayout(act)
@@ -350,7 +350,6 @@ object SettingsUi {
         }
         row.addView(v1)
         box.addView(row)
-        box.addView(sleepBlock(act))
         present(dlg, box, true)
     }
 }

@@ -454,7 +454,7 @@ class VoiceActivity : AppCompatActivity() {
     private class Fld(val key: String, val label: String, val def: String, val required: Boolean = false)
 
     private fun withRemove(row: View, m: VoiceModel): View {
-    if (m.id.startsWith("online:edge:")) return row
+
     val isOnline = m.type == "online"
     val l = link("移除") {
     val msg = if (isOnline) "移除在线音库「${m.name}」?音库管理里对应的项目也会一起删除。" else "移除离线音库「${m.name}」?已下载的文件会被删除,音库管理里这一项会变回「下载」。"
@@ -462,12 +462,17 @@ class VoiceActivity : AppCompatActivity() {
     Voices.delete(this, m)
     SpeakService.instance?.voiceChanged()
     Voices.status.remove(m.id)
+    if (m.id.startsWith("online:edge:")) EdgeHide.hide(this, m.id.removePrefix("online:edge:"))
     render()
     }.setNegativeButton("取消", null).show()
     }
     l.setTextColor(Pal.sub)
     (row as LinearLayout).addView(l)
     return row
+    }
+    private fun edgeName(k: String, v: String): String {
+    val hit = edgeVoices(k).firstOrNull { it.first == v }
+    return "Edge " + (hit?.second?.substringBefore("(")?.trim() ?: v.substringAfterLast('-').removeSuffix("Neural"))
     }
     private fun edgeVoices(k: String): List<Pair<String, String>> = when (k) {
     "ja" -> listOf("ja-JP-NanamiNeural" to "Nanami 七海(女)", "ja-JP-KeitaNeural" to "Keita 圭太(男)")
@@ -522,7 +527,8 @@ class VoiceActivity : AppCompatActivity() {
         val pickV = link("▾ 从列表选择声音") {
         val vl = edgeVoices(k)
         AlertDialog.Builder(this).setTitle("选择声音")
-        .setItems(vl.map { it.second }.toTypedArray()) { _, w -> edits[0].setText(vl[w].first) }
+        .setItems(vl.map { it.second }.toTypedArray()) { _, w -> edits[0].setText(vl[w].first)
+ name.setText("Edge " + vl[w].second.substringBefore("(").trim()) }
         .show()
         }
         pickV.setPadding(0, dp(6), 0, dp(2))
@@ -540,7 +546,7 @@ class VoiceActivity : AppCompatActivity() {
                 }
                 val o = org.json.JSONObject()
                 o.put("id", "online:" + java.util.UUID.randomUUID().toString())
-                o.put("name", name.text.toString().trim().ifEmpty { "在线音库" })
+                o.put("name", (if (kind == "edge" && name.text.toString().trim() == title + " " + langNames[k]) edgeName(k, edits[0].text.toString().trim()) else name.text.toString().trim()).ifEmpty { "在线音库" })
                 o.put("kind", kind)
                 for ((n, f) in fields.withIndex()) o.put(f.key, edits[n].text.toString().trim())
                 o.put("lang", k)

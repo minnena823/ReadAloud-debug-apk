@@ -668,6 +668,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             return
         }
         book = b
+        SpeakCfg.enter(this, b.id)
         book.lastRead = System.currentTimeMillis()
         Store.save()
         jumpCh = intent.getIntExtra("ch", -1)
@@ -895,7 +896,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private fun applyStyle() {
         val th = Themes.cur()
         txt.typeface = Fonts.typeface(this)
-        txt.breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+        txt.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
         txt.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         if (android.os.Build.VERSION.SDK_INT >= 35) txt.justificationMode = 2
         else if (android.os.Build.VERSION.SDK_INT >= 26) txt.justificationMode = android.text.Layout.JUSTIFICATION_MODE_INTER_WORD
@@ -1390,6 +1391,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     override fun onPause() {
         super.onPause()
         Tracker.readStop()
+        SpeakCfg.commit(this)
         if (!this::book.isInitialized) return
         book.lastRead = System.currentTimeMillis()
         val s = svc
@@ -1401,7 +1403,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     }
 
     override fun onDestroy() {
-        if (svc?.listener === this) svc?.listener = null
+    if (this::book.isInitialized) SpeakCfg.leave(this, book.id)
+    if (svc?.listener === this) svc?.listener = null
         if (bound) {
             try {
                 unbindService(conn)
