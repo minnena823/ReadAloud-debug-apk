@@ -14,15 +14,19 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Apply stage AO patches
-        run: python3 tools/apply_ao.py
+      - name: Apply patches
+        run: |
+          for f in tools/apply_*.py; do
+            echo "=== $f ==="
+            python3 "$f"
+          done
       - name: Save patched sources back to repo
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add app
           if ! git diff --cached --quiet; then
-            git commit -m "stage AO patches [skip ci]"
+            git commit -m "apply patches [skip ci]"
             git push || true
           fi
       - uses: android-actions/setup-android@v4
