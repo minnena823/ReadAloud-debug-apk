@@ -99,7 +99,9 @@ object VoicePick {
             n.typeface = Typeface.DEFAULT_BOLD
             n.setTextColor(text)
             n.setPadding(ctx.dp(8), 0, ctx.dp(8), 0)
-            info.addView(n)
+            n.maxLines = 1
+            n.ellipsize = android.text.TextUtils.TruncateAt.END
+            info.addView(n, LinearLayout.LayoutParams(0, -2, 1f))
             val btn = TextView(ctx)
             btn.text = "更换"
             btn.textSize = 13f

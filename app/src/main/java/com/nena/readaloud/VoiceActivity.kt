@@ -162,7 +162,6 @@ class VoiceActivity : AppCompatActivity() {
         tabs.setSelectedTabIndicatorColor(Pal.accent)
         box.removeAllViews()
 
-        box.addView(section("选择" + langNames[k] + "朗读声音"))
         box.addView(
             voiceRow("系统语音", "使用手机自带语音(Google 等)", Prefs.voice(k).isEmpty() || Voices.find(Prefs.voice(k)) == null, null) {
                 Prefs.setVoice(k, "")

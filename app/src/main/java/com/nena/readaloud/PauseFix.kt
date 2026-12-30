@@ -57,7 +57,7 @@ object PauseFix {
         }
         if (gaps.isEmpty()) return x
         val span = (b - a + 1).toFloat()
-        val scale = Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)
+        val scale = Voices.pauseScale().coerceAtLeast(1f) / speed.coerceIn(0.6f, 2.5f)
         val strong = ArrayList<IntArray>()
         for (g in gaps) if (g[1] - g[0] >= 6) strong.add(g)
         val assigned = HashMap<IntArray, Int>()

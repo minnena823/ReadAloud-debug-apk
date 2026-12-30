@@ -391,7 +391,7 @@ object Voices {
 
     fun pauseScale(): Float {
         val c = appCtx ?: return 1f
-        return c.getSharedPreferences("voices", Context.MODE_PRIVATE).getFloat("pause_scale", 1f)
+        return c.getSharedPreferences("voices", Context.MODE_PRIVATE).getFloat("pause_scale", 0f)
     }
 
     fun setPauseScale(ctx: Context, v: Float) {

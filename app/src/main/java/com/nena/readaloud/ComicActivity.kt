@@ -106,9 +106,21 @@ class ZoomFrame(ctx: Context) : FrameLayout(ctx) {
         c.translationY = ty
     }
 
+    fun resetView() {
+        scale = 1f
+        tx = 0f
+        ty = 0f
+        val c = getChildAt(0)
+        if (c != null) {
+            c.translationX = 0f
+            c.translationY = 0f
+        }
+        applyLayout()
+    }
+
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        applyLayout()
+        if (ow != 0 && oh != 0 && (w != ow || h != oh)) resetView() else applyLayout()
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
@@ -190,7 +202,7 @@ class ComicActivity : AppCompatActivity() {
     private var overlayOn = true
     private var editing = false
     private var spread = false
-    private var fit = 4
+    private var fit = 2
     private val fitNames = arrayOf("原始大小", "布满整个窗口", "符合窗口大小", "符合窗口高度", "符合窗口宽度")
     private val spreadOn: Boolean get() = spread && mode != 0
     private var screenW = 1080
@@ -242,7 +254,7 @@ class ComicActivity : AppCompatActivity() {
         mode = s.getInt("mode", gsp().getInt("mode", 0))
         showThoughts = s.getBoolean("thoughts", true)
         spread = s.getBoolean("spread", false)
-        fit = s.getInt("fit", gsp().getInt("fit", 4)).coerceIn(0, 4)
+        fit = s.getInt("fit", gsp().getInt("fit", 2)).coerceIn(0, 4)
         requestedOrientation = if (gsp().getBoolean("rotate", false)) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         window.statusBarColor = Color.BLACK
@@ -359,7 +371,7 @@ class ComicActivity : AppCompatActivity() {
         applyMode(start)
         val z0 = s.getFloat("zoom", gsp().getFloat("defZoom", 1f))
         zoom.post {
-            if (z0 > 1.01f) zoom.setZoom(z0, zoom.width / 2f, zoom.height / 2f)
+            if (savedInstanceState == null && z0 > 1.01f) zoom.setZoom(z0, zoom.width / 2f, zoom.height / 2f)
         }
         refreshPanelText()
         setOverlay(true)
@@ -753,7 +765,7 @@ class ComicActivity : AppCompatActivity() {
         rootV.addView(tt)
         val content = FrameLayout(this)
         content.addView(settingsPane())
-        rootV.addView(content, LinearLayout.LayoutParams(-1, sheetH()))
+        rootV.addView(content, LinearLayout.LayoutParams(-1, -2))
         dlg.setContentView(rootV)
         showSheet(dlg)
     }
@@ -821,7 +833,7 @@ class ComicActivity : AppCompatActivity() {
         val sv = android.widget.ScrollView(this)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(24), dp(4), dp(24), dp(24))
+        col.setPadding(dp(24), dp(4), dp(24), dp(8))
         sv.addView(col)
         col.addView(label("阅读方式"))
         val row = LinearLayout(this)
@@ -913,7 +925,22 @@ class ComicActivity : AppCompatActivity() {
             paintFit(open)
         }
         paintFit(false)
-        col.addView(head)
+        val headRow = LinearLayout(this)
+        headRow.gravity = Gravity.CENTER_VERTICAL
+        headRow.addView(head, LinearLayout.LayoutParams(0, -2, 1f))
+        val reset = TextView(this)
+        reset.text = "重置当前视图"
+        reset.textSize = 13f
+        reset.setTextColor(Pal.accent)
+        reset.setPadding(dp(12), dp(8), 0, dp(8))
+        reset.setOnClickListener {
+            zoom.resetView()
+            sp().edit().putFloat("zoom", 1f).apply()
+            applyMode(currentPage())
+            Toast.makeText(this, "已重置视图", Toast.LENGTH_SHORT).show()
+        }
+        headRow.addView(reset)
+        col.addView(headRow)
         col.addView(opts)
         val sw = androidx.appcompat.widget.SwitchCompat(this)
         sw.text = "显示想法"

@@ -475,6 +475,27 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         return if (Voices.installed(this, m)) m else null
     }
 
+    @Volatile
+    private var generatingVoice: TtsVoice? = null
+
+    private fun <T> genGuard(v: TtsVoice, f: () -> T): T {
+        generatingVoice = v
+        val mk = java.io.File(filesDir, "voice_loading.txt")
+        try {
+            mk.writeText(v.id)
+        } catch (e: Throwable) {
+        }
+        try {
+            return f()
+        } finally {
+            generatingVoice = null
+            try {
+                mk.delete()
+            } catch (e: Throwable) {
+            }
+        }
+    }
+
     private fun loadVoice(m: VoiceModel) {
         if (loadingVoice) return
         loadingVoice = true
@@ -495,7 +516,17 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     gen++
                     val old = sherpa
                     sherpa = v
-                    if (old != null) Thread { old.release() }.start()
+                    if (old != null) Thread {
+                        var w = 0
+                        while (generatingVoice === old && w < 150) {
+                            try {
+                                Thread.sleep(100)
+                            } catch (e: Throwable) {
+                            }
+                            w++
+                        }
+                        old.release()
+                    }.start()
                     play()
                 } else {
                     Toast.makeText(this, "离线音库加载失败:$err,已改用系统语音", Toast.LENGTH_LONG).show()
@@ -819,7 +850,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                             else -> st
                         }
                         val r = try {
-                            voice.generate(synth, sid, speed)
+                            genGuard(voice) { voice.generate(synth, sid, speed) }
                         } catch (e: Throwable) {
                             fails++
                             if (fails == 1) {

@@ -300,7 +300,7 @@ class SettingsActivity : AppCompatActivity() {
             }.show()
         })
         val fitNames = arrayOf("原始大小", "布满整个窗口", "符合窗口大小", "符合窗口高度", "符合窗口宽度")
-        val curFit = g.getInt("fit", 4).coerceIn(0, 4)
+        val curFit = g.getInt("fit", 2).coerceIn(0, 4)
         body.addView(row("图片展示", fitNames[curFit] + (if (fitOpen) "  ▴" else "  ▾")) {
             fitOpen = !fitOpen
             render()
