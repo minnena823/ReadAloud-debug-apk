@@ -42,6 +42,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         const val A_PREV = "prev"
         const val A_STOP = "stop"
         const val A_FAV = "fav"
+        const val A_MODE = "mode"
         const val A_OVERLAY = "overlay"
         const val A_PLAYLIST = "playlist"
         var instance: SpeakService? = null
@@ -228,6 +229,11 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                 toggleFavorite()
                 refreshUi()
             }
+            A_MODE -> {
+                setPlMode((Prefs.plMode + 1) % 3)
+                Toast.makeText(this, modeName(), Toast.LENGTH_SHORT).show()
+                refreshUi()
+            }
             A_STOP -> stopAll()
             A_OVERLAY -> setOverlay(Prefs.overlay)
             A_PLAYLIST -> startPlaylist(
@@ -298,7 +304,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         else -> R.drawable.ic_toc
     }
 
-    private fun modeName(): String = arrayOf("顺序播放", "乱序播放", "单本循环")[Prefs.plMode.coerceIn(0, 2)]
+    fun modeName(): String = arrayOf("顺序播放", "乱序播放", "单本循环")[Prefs.plMode.coerceIn(0, 2)]
 
     private fun updateSession() {
         val ms = session ?: return
@@ -323,6 +329,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
                     .build()
             )
+            ms.isActive = SettingsHub.notifBar(this)
         } catch (e: Throwable) {
         }
     }
@@ -345,6 +352,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         updateSession()
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH) else Notification.Builder(this)
         val fav = book?.favorite == true
+        val bar = SettingsHub.notifBar(this)
         b.setSmallIcon(R.drawable.ic_stat_logo)
             .setColor(0xFF1F7A6D.toInt())
             .setContentTitle(book?.title ?: "朗读")
@@ -354,19 +362,17 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(action(android.R.drawable.ic_media_previous, "后退", A_PREV, 1))
-            .addAction(
-                action(
-                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                    if (playing) "暂停" else "播放", A_TOGGLE, 2
-                )
-            )
-            .addAction(action(android.R.drawable.ic_media_next, "快进", A_NEXT, 3))
-            .addAction(action(if (fav) R.drawable.ic_heart_fill else R.drawable.ic_heart, if (fav) "已收藏" else "收藏", A_FAV, 4))
-        albumArt()?.let { b.setLargeIcon(it) }
-        val style = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
-        session?.let { style.setMediaSession(it.sessionToken) }
-        b.setStyle(style)
+        if (bar) {
+            b.addAction(action(modeIcon(), modeName(), A_MODE, 5))
+                .addAction(action(R.drawable.ic_prev, "上一句", A_PREV, 1))
+                .addAction(action(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "暂停" else "播放", A_TOGGLE, 2))
+                .addAction(action(R.drawable.ic_next, "下一句", A_NEXT, 3))
+                .addAction(action(if (fav) R.drawable.ic_heart_fill else R.drawable.ic_heart, if (fav) "已收藏" else "收藏", A_FAV, 4))
+            albumArt()?.let { b.setLargeIcon(it) }
+            val style = Notification.MediaStyle().setShowActionsInCompactView(1, 2, 3)
+            session?.let { style.setMediaSession(it.sessionToken) }
+            b.setStyle(style)
+        }
         return b.build()
     }
 
@@ -508,7 +514,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             engineName = (if (m.type == "online") "在线音库:" else "离线音库:") + m.name
             piperMode = Voices.isPiper(m)
             piperKind = if (m.type == "piperplus") 2 else if (m.id.startsWith("vits-piper-zh")) 1 else 0
-            Sent.weakCut = piperKind != 1
+            Sent.weakCut = !(piperKind == 1 && Voices.zhWhole())
             Sent.minLen = if (piperMode) 9 else 5
         } else {
             piperMode = false

@@ -74,7 +74,7 @@ class MainActivity : AppCompatActivity() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val collator: Collator = Collator.getInstance(Locale.CHINA)
     private val sortNames = arrayOf("手动顺序(置顶可调整)", "导入时间", "修改时间", "拼音顺序(书名)", "作者名称", "CP名称")
-    private val searchNames = arrayOf("书名", "作者", "CP", "标签")
+    private val searchNames = arrayOf("书名", "作者", "CP", "作品", "标签")
     private val rows = ArrayList<Row>()
     private val panelRows = ArrayList<Row>()
 
@@ -636,6 +636,7 @@ class MainActivity : AppCompatActivity() {
                 0 -> b.title.lowercase().contains(q)
                 1 -> b.author.lowercase().contains(q)
                 2 -> b.cp.lowercase().contains(q)
+                3 -> (b.extra["作品"] ?: "").lowercase().contains(q)
                 else -> b.tags.any { it.lowercase().contains(q) }
             }
             if (!ok) return false
@@ -1664,12 +1665,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bookMenu(b: Book) {
-        val items = arrayOf("书籍设置", "移动文件夹", "导出", "删除")
+        val items = arrayOf("书籍设置", "设置作品", "移动文件夹", "导出", "删除")
         AlertDialog.Builder(this).setTitle(b.title).setItems(items) { _, w ->
             when (w) {
                 0 -> showBookInfo(b)
-                1 -> moveDialog(b)
-                2 -> ExportUi.show(this, b)
+                1 -> input("作品(所属系列/原作)", b.extra["作品"] ?: "") { v ->
+                    if (v.isBlank()) b.extra.remove("作品") else b.extra["作品"] = v.trim()
+                    Store.save()
+                    rebuild()
+                }
+                2 -> moveDialog(b)
+                3 -> ExportUi.show(this, b)
                 else -> confirm("删除《${b.title}》?书签也会一起删除。") {
                     Store.deleteBook(b)
                     Store.save()

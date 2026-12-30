@@ -121,14 +121,14 @@ object Sent {
     fun pauseMs(piece: String, endOfPara: Boolean): Int {
         val c = lastMeaningful(piece)
         var ms = when {
-            c == '…' -> 520
-            c == '！' || c == '？' || c == '!' || c == '?' || c == '‼' || c == '⁇' -> 460
-            c == '。' || c == '.' -> 420
-            c == '；' || c == ';' -> 300
-            c == '：' || c == ':' -> 250
-            c == '，' || c == ',' -> 190
-            c == '、' -> 120
-            else -> 260
+            c == '…' -> 640
+            c == '！' || c == '？' || c == '!' || c == '?' || c == '‼' || c == '⁇' -> 600
+            c == '。' || c == '.' -> 560
+            c == '；' || c == ';' -> 420
+            c == '：' || c == ':' -> 380
+            c == '，' || c == ',' -> 340
+            c == '、' -> 260
+            else -> 300
         }
         if (endOfPara) ms += 360
         return ms

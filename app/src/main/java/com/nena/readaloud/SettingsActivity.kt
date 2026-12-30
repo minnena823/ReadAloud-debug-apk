@@ -191,6 +191,10 @@ class SettingsActivity : AppCompatActivity() {
         titleTv.text = "视图设置"
         body.addView(switchRow("书架使用网格视图", Prefs.view == 0) { on -> Prefs.view = if (on) 0 else 1 })
         body.addView(switchRow("通知栏显示作者", SettingsHub.notifAuthor(this)) { on -> SettingsHub.setNotifAuthor(this, on) })
+        body.addView(switchRow("通知栏显示播放按键", SettingsHub.notifBar(this)) { on ->
+            SettingsHub.setNotifBar(this, on)
+            SpeakService.instance?.let { startService(Intent(this, SpeakService::class.java).setAction("fav_refresh")) }
+        })
         body.addView(switchRow("锁屏显示封面图", SettingsHub.lockCover(this)) { on -> SettingsHub.setLockCover(this, on) })
     }
 
@@ -313,7 +317,8 @@ class SettingsActivity : AppCompatActivity() {
             }
             body.addView(line)
         }
-        body.addView(row("语音库", "›") { startActivity(Intent(this, VoiceActivity::class.java)) })
+        body.addView(VoicePick.build(this, Pal.accent, Pal.text, Pal.sub, Pal.card))
+        body.addView(row("设置语音库", "›") { startActivity(Intent(this, VoiceActivity::class.java)) })
     }
 
     private fun errorsPage() {

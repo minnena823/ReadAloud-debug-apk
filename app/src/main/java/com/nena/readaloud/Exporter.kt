@@ -156,15 +156,30 @@ object Exporter {
         return sb.toString()
     }
 
-    fun toPdf(r: RawBook, fontPt: Float, pageW: Int, pageH: Int): ByteArray {
+    class PdfOpts(
+        val fontPt: Float = 12f, val pageW: Int = 595, val pageH: Int = 842, val margin: Int = 56,
+        val lineMul: Float = 1.5f, val indent: Boolean = true, val newPage: Boolean = true,
+        val pageNo: Boolean = true, val serif: Boolean = false, val cover: Boolean = false
+    )
+
+    fun toPdf(r: RawBook, o: PdfOpts): ByteArray {
         val doc = PdfDocument()
-        val margin = 48
         val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         paint.color = Color.BLACK
-        paint.textSize = fontPt
+        paint.textSize = o.fontPt
+        paint.typeface = if (o.serif) android.graphics.Typeface.SERIF else android.graphics.Typeface.DEFAULT
+        val numPaint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        numPaint.color = 0xFF777777.toInt()
+        numPaint.textSize = 9f
+        numPaint.textAlign = android.graphics.Paint.Align.CENTER
         var pageNo = 1
-        val textW = pageW - margin * 2
-        val usableH = pageH - margin * 2
+        val textW = o.pageW - o.margin * 2
+        val usableH = o.pageH - o.margin * 2
+        fun finish(page: PdfDocument.Page) {
+            if (o.pageNo) page.canvas.drawText(pageNo.toString(), o.pageW / 2f, o.pageH - o.margin / 2f + 3f, numPaint)
+            doc.finishPage(page)
+            pageNo++
+        }
         fun drawBlock(layout: StaticLayout) {
             var line = 0
             while (line < layout.lineCount) {
@@ -172,32 +187,48 @@ object Exporter {
                 var end = line
                 while (end < layout.lineCount && layout.getLineBottom(end) - top <= usableH) end++
                 if (end == line) end = line + 1
-                val bottom = layout.getLineBottom(end - 1)
-                val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNo++).create())
+                val h = layout.getLineBottom(end - 1) - top
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(o.pageW, o.pageH, pageNo).create())
                 val cv = page.canvas
                 cv.save()
-                cv.clipRect(margin.toFloat(), margin.toFloat(), (margin + textW).toFloat(), (margin + usableH).toFloat())
-                cv.translate(margin.toFloat(), (margin - top).toFloat())
+                cv.clipRect(o.margin.toFloat(), o.margin.toFloat(), (o.margin + textW).toFloat(), (o.margin + h).toFloat())
+                cv.translate(o.margin.toFloat(), (o.margin - top).toFloat())
                 layout.draw(cv)
                 cv.restore()
-                doc.finishPage(page)
+                finish(page)
                 line = end
-                if (bottom <= top) break
             }
         }
+        if (o.cover) {
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(o.pageW, o.pageH, pageNo).create())
+            val tp = TextPaint(paint)
+            tp.textSize = o.fontPt * 2.4f
+            tp.isFakeBoldText = true
+            val tl = StaticLayout.Builder.obtain(r.title, 0, r.title.length, tp, textW).build()
+            page.canvas.save()
+            page.canvas.translate(o.margin.toFloat(), o.pageH * 0.35f)
+            tl.draw(page.canvas)
+            page.canvas.restore()
+            if (r.author.isNotEmpty()) page.canvas.drawText(r.author, o.margin.toFloat(), o.pageH * 0.35f + tl.height + o.fontPt * 2f, paint)
+            doc.finishPage(page)
+            pageNo++
+        }
+        val body = StringBuilder()
+        var pending: SpannableLike? = null
         for (c in r.chapters) {
-            val bodyTxt = StringBuilder()
-            for (p in c.second) bodyTxt.append("　　").append(p).append("\n")
-            val combined = StringBuilder()
-            combined.append(c.first).append("\n\n").append(bodyTxt)
-            val ss = android.text.SpannableStringBuilder(combined)
-            ss.setSpan(android.text.style.AbsoluteSizeSpan((fontPt * 1.5f).toInt(), false), 0, c.first.length, 0)
+            val txt = StringBuilder()
+            txt.append(c.first).append("\n\n")
+            for (p in c.second) txt.append(if (o.indent) "　　" else "").append(p).append("\n")
+            val ss = android.text.SpannableStringBuilder(txt)
+            ss.setSpan(android.text.style.AbsoluteSizeSpan((o.fontPt * 1.5f).toInt(), false), 0, c.first.length, 0)
             ss.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, c.first.length, 0)
-            val lay = StaticLayout.Builder.obtain(ss, 0, ss.length, paint, textW).setLineSpacing(fontPt * 0.35f, 1.0f).build()
+            val lay = StaticLayout.Builder.obtain(ss, 0, ss.length, paint, textW)
+                .setLineSpacing(0f, o.lineMul).setIncludePad(false).build()
             drawBlock(lay)
+            if (!o.newPage) body.setLength(0)
         }
         if (pageNo == 1) {
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(o.pageW, o.pageH, 1).create())
             doc.finishPage(page)
         }
         val bo = ByteArrayOutputStream()
@@ -205,6 +236,8 @@ object Exporter {
         doc.close()
         return bo.toByteArray()
     }
+
+    private class SpannableLike
 
     fun chapterImages(r: RawBook, idx: Int): List<Bitmap> {
         val c = r.chapters[idx]
@@ -246,6 +279,33 @@ object Exporter {
 }
 
 object ExportUi {
+    fun openFolder(act: AppCompatActivity, pictures: Boolean) {
+        val rel = (if (pictures) "Pictures" else "Download") + "/书叶集"
+        val tries = ArrayList<android.content.Intent>()
+        tries.add(
+            android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3A" + android.net.Uri.encode(rel)), "vnd.android.document/directory")
+        )
+        tries.add(android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
+        tries.add(android.content.Intent(android.content.Intent.ACTION_VIEW).setType("resource/folder"))
+        for (i in tries) {
+            try {
+                act.startActivity(i)
+                return
+            } catch (e: Throwable) {
+            }
+        }
+        Toast.makeText(act, "无法自动打开,请在文件管理器里进入 $rel", Toast.LENGTH_LONG).show()
+    }
+
+    fun showDone(act: AppCompatActivity, msg: String, pictures: Boolean) {
+        val b = AlertDialog.Builder(act).setMessage(msg).setNegativeButton("关闭", null)
+        if (!msg.startsWith("导出失败") && !msg.startsWith("生成失败") && !msg.startsWith("保存失败")) {
+            b.setPositiveButton("打开导出文件夹") { _, _ -> openFolder(act, pictures) }
+        }
+        b.show()
+    }
+
     private fun safe(s: String) = s.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifEmpty { "book" }
 
     fun show(act: AppCompatActivity, b: Book) {
@@ -271,7 +331,7 @@ object ExportUi {
             } catch (e: Throwable) {
                 "导出失败:" + (e.message ?: e.javaClass.simpleName)
             }
-            act.runOnUiThread { Toast.makeText(act, res, Toast.LENGTH_LONG).show() }
+            act.runOnUiThread { showDone(act, res, false) }
         }.start()
     }
 
@@ -301,26 +361,54 @@ object ExportUi {
                     } catch (e: Throwable) {
                         "生成失败:" + (e.message ?: e.javaClass.simpleName)
                     }
-                    act.runOnUiThread { Toast.makeText(act, res, Toast.LENGTH_LONG).show() }
+                    act.runOnUiThread { showDone(act, res, true) }
                 }.start()
             }.setNegativeButton("取消", null).show()
     }
 
     private fun pdfDialog(act: AppCompatActivity, b: Book) {
-        val fonts = arrayOf("小(11pt)", "中(14pt)", "大(18pt)")
-        val fv = floatArrayOf(11f, 14f, 18f)
-        AlertDialog.Builder(act).setTitle("PDF 设置(1/2) 字号")
-            .setSingleChoiceItems(fonts, 1) { d, wf ->
-                d.dismiss()
-                val sizes = arrayOf("A4", "A5", "手机比例")
-                val dims = arrayOf(intArrayOf(595, 842), intArrayOf(420, 595), intArrayOf(360, 640))
-                AlertDialog.Builder(act).setTitle("PDF 设置(2/2) 页面大小")
-                    .setSingleChoiceItems(sizes, 1) { d2, ws ->
-                        d2.dismiss()
-                        run(act, "正在生成 PDF,书较长时需要一会儿…") { r ->
-                            msg(Exporter.saveFile(act, safe(b.title) + ".pdf", "application/pdf", Exporter.toPdf(r, fv[wf], dims[ws][0], dims[ws][1])))
-                        }.invoke(b)
-                    }.setNegativeButton("取消", null).show()
-            }.setNegativeButton("取消", null).show()
+        val box = LinearLayout(act)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(act.dp(20), act.dp(8), act.dp(20), 0)
+        val sels = ArrayList<android.widget.Spinner>()
+        fun row(label: String, opts: Array<String>, def: Int) {
+            val l = TextView(act)
+            l.text = label
+            l.textSize = 13f
+            l.setPadding(0, act.dp(10), 0, 0)
+            box.addView(l)
+            val sp = android.widget.Spinner(act)
+            sp.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_dropdown_item, opts)
+            sp.setSelection(def)
+            box.addView(sp)
+            sels.add(sp)
+        }
+        row("页面大小", arrayOf("A4", "A5", "B5", "Letter", "手机比例"), 0)
+        row("字号", arrayOf("10pt", "11pt", "12pt", "14pt", "16pt", "18pt"), 2)
+        row("页边距", arrayOf("窄(36pt)", "标准(56pt)", "宽(72pt)"), 1)
+        row("行距", arrayOf("1.0 倍", "1.3 倍", "1.5 倍", "1.8 倍", "2.0 倍"), 2)
+        row("字体", arrayOf("默认(黑体)", "衬线(宋体风格)"), 0)
+        row("段首缩进两字", arrayOf("是", "否"), 0)
+        row("每章另起一页", arrayOf("是", "否"), 0)
+        row("页码", arrayOf("显示", "不显示"), 0)
+        row("封面页(书名/作者)", arrayOf("不加", "添加"), 0)
+        val sv = android.widget.ScrollView(act)
+        sv.addView(box)
+        AlertDialog.Builder(act).setTitle("PDF 设置").setView(sv).setNegativeButton("取消", null)
+            .setPositiveButton("导出") { _, _ ->
+                val dims = arrayOf(intArrayOf(595, 842), intArrayOf(420, 595), intArrayOf(499, 709), intArrayOf(612, 792), intArrayOf(360, 640))
+                val fonts = floatArrayOf(10f, 11f, 12f, 14f, 16f, 18f)
+                val margins = intArrayOf(36, 56, 72)
+                val lines = floatArrayOf(1.0f, 1.3f, 1.5f, 1.8f, 2.0f)
+                val o = Exporter.PdfOpts(
+                    fonts[sels[1].selectedItemPosition], dims[sels[0].selectedItemPosition][0], dims[sels[0].selectedItemPosition][1],
+                    margins[sels[2].selectedItemPosition], lines[sels[3].selectedItemPosition], sels[5].selectedItemPosition == 0,
+                    sels[6].selectedItemPosition == 0, sels[7].selectedItemPosition == 0, sels[4].selectedItemPosition == 1,
+                    sels[8].selectedItemPosition == 1
+                )
+                run(act, "正在生成 PDF,书较长时需要一会儿…") { r ->
+                    msg(Exporter.saveFile(act, safe(b.title) + ".pdf", "application/pdf", Exporter.toPdf(r, o)))
+                }.invoke(b)
+            }.show()
     }
 }

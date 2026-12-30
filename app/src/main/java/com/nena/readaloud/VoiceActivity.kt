@@ -286,6 +286,11 @@ class VoiceActivity : AppCompatActivity() {
         box.addView(row)
         box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
         box.addView(link("日语句尾拖长(piper-plus):" + tailNames[tailIdx()]) { tailDialog() })
+        box.addView(link("中文 piper 分段:" + (if (Voices.zhWhole()) "按整句(开头最稳,无逗号停顿)" else "按逗号(有停顿)")) {
+            Voices.setZhWhole(this, !Voices.zhWhole())
+            Toast.makeText(this, "下一次开始朗读时生效", Toast.LENGTH_SHORT).show()
+            render()
+        })
         box.addView(link("报错记录") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "errors")) })
     }
 

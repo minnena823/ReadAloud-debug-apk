@@ -16,11 +16,13 @@ class AdvFilter {
     val authorEx = LinkedHashSet<String>()
     val cpIn = LinkedHashSet<String>()
     val cpEx = LinkedHashSet<String>()
+    val workIn = LinkedHashSet<String>()
+    val workEx = LinkedHashSet<String>()
     val tagIn = LinkedHashSet<String>()
     val tagEx = LinkedHashSet<String>()
 
     fun isEmpty(): Boolean = titleIn.isBlank() && titleEx.isBlank() && authorIn.isEmpty() && authorEx.isEmpty() &&
-        cpIn.isEmpty() && cpEx.isEmpty() && tagIn.isEmpty() && tagEx.isEmpty()
+        cpIn.isEmpty() && cpEx.isEmpty() && workIn.isEmpty() && workEx.isEmpty() && tagIn.isEmpty() && tagEx.isEmpty()
 
     private fun words(s: String): List<String> = s.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
 
@@ -32,6 +34,9 @@ class AdvFilter {
         if (b.author in authorEx) return false
         if (cpIn.isNotEmpty() && b.cp !in cpIn) return false
         if (b.cp in cpEx) return false
+        val w = b.extra["作品"] ?: ""
+        if (workIn.isNotEmpty() && w !in workIn) return false
+        if (w in workEx) return false
         if (tagIn.isNotEmpty() && b.tags.none { it in tagIn }) return false
         if (b.tags.any { it in tagEx }) return false
         return true
@@ -134,6 +139,7 @@ object AdvancedSearch {
         val coll = java.text.Collator.getInstance(java.util.Locale.CHINA)
         pickRow("作者", Store.books.map { it.author }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.authorIn, null)
         pickRow("CP", Store.books.map { it.cp }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.cpIn, f.cpEx)
+        pickRow("作品", Store.books.map { it.extra["作品"] ?: "" }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.workIn, f.workEx)
         pickRow("标签", Store.books.flatMap { it.tags }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.tagIn, f.tagEx)
         val sv = ScrollView(act)
         sv.addView(col)

@@ -30,6 +30,7 @@ class BookInfo(
     private var eTitle: EditText? = null
     private var eAuthor: EditText? = null
     private var eCp: EditText? = null
+    private var eWork: EditText? = null
     private var eTags: EditText? = null
 
     fun show() {
@@ -170,10 +171,12 @@ class BookInfo(
             eTitle = edit(b.title, "书名")
             eAuthor = edit(b.author, "作者")
             eCp = edit(b.cp, "CP")
+            eWork = edit(b.extra[WORK] ?: "", "作品(所属系列/原作)")
             eTags = edit(b.tags.joinToString(","), "标签,用逗号分隔")
             content.addView(row("书名", eTitle!!))
             content.addView(row("作者", eAuthor!!))
             content.addView(row("CP", eCp!!))
+            content.addView(row("作品", eWork!!))
             content.addView(row("标签", eTags!!))
             val box = LinearLayout(act)
             box.orientation = LinearLayout.VERTICAL
@@ -196,7 +199,7 @@ class BookInfo(
                     extraRows.remove(p)
                 }
             }
-            for ((k, v) in b.extra) addExtra(k, v)
+            for ((k, v) in b.extra) if (k != WORK) addExtra(k, v)
             val add = text("＋ 添加自定义标签")
             add.setTextColor(Pal.accent)
             add.setPadding(0, act.dp(8), 0, act.dp(8))
@@ -206,8 +209,9 @@ class BookInfo(
             content.addView(row("书名", text(b.title)))
             content.addView(row("作者", text(b.author)))
             content.addView(row("CP", text(b.cp)))
-            content.addView(row("标签", text(b.tags.joinToString("  ") { "#$it" })))
-            content.addView(row("其他标签", text(b.extra.entries.joinToString("\n") { it.key + ":" + it.value })))
+            content.addView(row("作品", text(b.extra[WORK] ?: "")))
+            content.addView(row("标签", text(b.tags.joinToString(" ") { "#$it" })))
+            content.addView(row("其他标签", text(b.extra.entries.filter { it.key != WORK }.joinToString("\n") { it.key + ":" + it.value })))
         }
         content.addView(row("格式", text(b.type.uppercase())))
         content.addView(row("大小", text(size())))
@@ -227,9 +231,11 @@ class BookInfo(
         b.cp = eCp?.text?.toString()?.trim() ?: ""
         b.tags = (eTags?.text?.toString() ?: "").split(Regex("[,，、;；\\s]+")).filter { it.isNotBlank() }.distinct().toMutableList()
         val ex = LinkedHashMap<String, String>()
+        val work = eWork?.text?.toString()?.trim() ?: ""
+        if (work.isNotEmpty()) ex[WORK] = work
         for ((k, v) in extraRows) {
             val key = k.text.toString().trim()
-            if (key.isNotEmpty()) ex[key] = v.text.toString().trim()
+            if (key.isNotEmpty() && key != WORK) ex[key] = v.text.toString().trim()
         }
         b.extra = ex
         b.modified = System.currentTimeMillis()
@@ -237,5 +243,9 @@ class BookInfo(
         onChanged()
         editing = false
         render()
+    }
+
+    companion object {
+        const val WORK = "作品"
     }
 }

@@ -293,6 +293,15 @@ object Voices {
         return y
     }
 
+    fun zhWhole(): Boolean {
+        val c = appCtx ?: return false
+        return c.getSharedPreferences("voices", Context.MODE_PRIVATE).getBoolean("zh_whole", false)
+    }
+
+    fun setZhWhole(ctx: Context, v: Boolean) {
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putBoolean("zh_whole", v).apply()
+    }
+
     fun tailStretch(): Float {
         val c = appCtx ?: return 1.8f
         return c.getSharedPreferences("voices", Context.MODE_PRIVATE).getFloat("tail_stretch", 1.8f)
