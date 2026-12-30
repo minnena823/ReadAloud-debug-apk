@@ -47,7 +47,7 @@ class PlusVoice(override val id: String, private var handle: Long, private val s
 
     override fun generate(text: String, sid: Int, speed: Float): Pair<FloatArray, Int> = lock.withLock {
         if (handle == 0L) throw IllegalStateException("音库已释放")
-        val ls = (baseLen * Voices.plusScale() / speed).coerceIn(0.5f, 2.5f)
+        val ls = (baseLen / speed).coerceIn(0.5f, 2.5f)
         try {
             val r = Pair(PiperPlusNative.synth(handle, text, sid, ls), sr)
             if (r.first.isEmpty() || sr <= 0) {
@@ -291,6 +291,77 @@ object Voices {
             for (i in y.indices) y[i] *= g
         }
         return y
+    }
+
+    fun tailStretch(): Float {
+        val c = appCtx ?: return 1.8f
+        return c.getSharedPreferences("voices", Context.MODE_PRIVATE).getFloat("tail_stretch", 1.8f)
+    }
+
+    fun setTailStretch(ctx: Context, v: Float) {
+        ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putFloat("tail_stretch", v).apply()
+    }
+
+    fun stretchTail(x: FloatArray, sr: Int, factor: Float): FloatArray {
+        if (factor <= 1.05f) return x
+        val tail = minOf(x.size / 2, sr * 280 / 1000)
+        if (tail < sr / 20) return x
+        val head = x.size - tail
+        val st = wsola(x.copyOfRange(head, x.size), sr, factor)
+        val out = FloatArray(head + st.size)
+        System.arraycopy(x, 0, out, 0, head)
+        System.arraycopy(st, 0, out, head, st.size)
+        return out
+    }
+
+    private fun wsola(x: FloatArray, sr: Int, f: Float): FloatArray {
+        val win = sr * 30 / 1000
+        val hopS = win / 2
+        val hopA = maxOf(1, (hopS / f).toInt())
+        val tol = sr * 8 / 1000
+        val outLen = (x.size * f).toInt() + win * 2
+        val out = FloatArray(outLen)
+        val norm = FloatArray(outLen)
+        val hann = FloatArray(win) { (0.5 - 0.5 * Math.cos(2.0 * Math.PI * it / (win - 1))).toFloat() }
+        var posA = 0
+        var posS = 0
+        var nat = 0
+        var written = 0
+        while (posS + win < outLen && posA + win + tol < x.size) {
+            var best = posA
+            if (posS > 0) {
+                var bc = -Float.MAX_VALUE
+                var d = -tol
+                while (d <= tol) {
+                    val s = posA + d
+                    if (s >= 0 && s + win < x.size && nat + win < x.size) {
+                        var c = 0f
+                        var i = 0
+                        while (i < win) {
+                            c += x[s + i] * x[nat + i]
+                            i += 4
+                        }
+                        if (c > bc) {
+                            bc = c
+                            best = s
+                        }
+                    }
+                    d += 4
+                }
+            }
+            if (best + win > x.size) break
+            for (i in 0 until win) {
+                out[posS + i] += x[best + i] * hann[i]
+                norm[posS + i] += hann[i]
+            }
+            nat = best + hopS
+            written = posS + win
+            posA += hopA
+            posS += hopS
+        }
+        val res = FloatArray(written)
+        for (i in 0 until written) res[i] = out[i] / maxOf(norm[i], 0.2f)
+        return res
     }
 
     fun rowOrder(): List<String> =

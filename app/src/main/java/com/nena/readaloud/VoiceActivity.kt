@@ -231,8 +231,6 @@ class VoiceActivity : AppCompatActivity() {
 
         box.addView(section("音库管理"))
         box.addView(link("＋ 添加在线音库(Azure / OpenAI 兼容)") { onlineDialog() })
-        box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
-        box.addView(link("报错记录") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "errors")) })
         for (m in Voices.list) {
             if (k !in m.langs) continue
             val inst = Voices.installed(this, m)
@@ -255,9 +253,6 @@ class VoiceActivity : AppCompatActivity() {
             val r1 = LinearLayout(this)
             r1.orientation = LinearLayout.HORIZONTAL
             r1.gravity = Gravity.END
-            if (m.type == "piperplus" && inst) {
-                r1.addView(link("语速校正(" + String.format(java.util.Locale.US, "%.1f", Voices.plusScale()) + ")") { plusSpeedDialog() })
-            }
             if (busyHere) {
                 r1.addView(tv("后台进行中,可退出本页", 12f, Pal.sub).also { it.setPadding(0, dp(8), 0, dp(8)) })
             } else if (!inst) {
@@ -289,6 +284,9 @@ class VoiceActivity : AppCompatActivity() {
         row.addView(link("HuggingFace 地址(日语)") { hfDialog() })
         row.addView(link("原生库诊断") { showNativeReport() })
         box.addView(row)
+        box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
+        box.addView(link("日语句尾拖长(piper-plus):" + tailNames[tailIdx()]) { tailDialog() })
+        box.addView(link("报错记录") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "errors")) })
     }
 
     private fun attachDrag(row: View, list: LinearLayout) {
@@ -392,6 +390,27 @@ class VoiceActivity : AppCompatActivity() {
 
     private val pauseVals = floatArrayOf(0f, 0.6f, 1.0f, 1.4f, 1.8f)
     private val pauseNames = arrayOf("无额外停顿", "较短", "标准", "较长", "很长")
+
+    private val tailVals = floatArrayOf(1.0f, 1.4f, 1.8f, 2.4f, 3.0f)
+    private val tailNames = arrayOf("关闭", "轻", "标准", "强", "最强")
+
+    private fun tailIdx(): Int {
+        val c = Voices.tailStretch()
+        var best = 2
+        for (i in tailVals.indices) if (Math.abs(tailVals[i] - c) < Math.abs(tailVals[best] - c)) best = i
+        return best
+    }
+
+    private fun tailDialog() {
+        AlertDialog.Builder(this).setTitle("每个断句前最后一个字念得更慢(仅 piper-plus)")
+            .setSingleChoiceItems(tailNames, tailIdx()) { d, w ->
+                Voices.setTailStretch(this, tailVals[w])
+                d.dismiss()
+                Toast.makeText(this, "下一句起生效", Toast.LENGTH_SHORT).show()
+                render()
+            }
+            .setNegativeButton("关闭", null).show()
+    }
 
     private fun pauseIdx(): Int {
         val c = Voices.pauseScale()

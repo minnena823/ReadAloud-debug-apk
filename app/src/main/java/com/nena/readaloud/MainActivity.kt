@@ -54,7 +54,7 @@ class MainActivity : AppCompatActivity() {
         val check: ImageView = v.findViewById(R.id.check)
     }
 
-    private val ARM_MS = 600L
+    private val ARM_MS = 500L
     private val THOUGHT_BG = 0x66B39DDB
 
     private var tab = 0
@@ -1664,11 +1664,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bookMenu(b: Book) {
-        val items = arrayOf("书籍设置", "移动文件夹", "删除")
+        val items = arrayOf("书籍设置", "移动文件夹", "导出", "删除")
         AlertDialog.Builder(this).setTitle(b.title).setItems(items) { _, w ->
             when (w) {
                 0 -> showBookInfo(b)
                 1 -> moveDialog(b)
+                2 -> ExportUi.show(this, b)
                 else -> confirm("删除《${b.title}》?书签也会一起删除。") {
                     Store.deleteBook(b)
                     Store.save()
@@ -1711,7 +1712,7 @@ class MainActivity : AppCompatActivity() {
             var skipped = 0
             for (u in uris) {
                 val b = try {
-                    Importer.copyIn(this, u, folderId)
+                    ImportConvert.copyIn(this, u, folderId)
                 } catch (e: Exception) {
                     null
                 }
@@ -1747,7 +1748,7 @@ class MainActivity : AppCompatActivity() {
                         walk(f, depth + 1)
                     } else {
                         val n = (f.name ?: "").lowercase()
-                        if (n.endsWith(".epub") || n.endsWith(".txt")) found.add(f)
+                        if (ImportConvert.supported(n)) found.add(f)
                     }
                 }
             }

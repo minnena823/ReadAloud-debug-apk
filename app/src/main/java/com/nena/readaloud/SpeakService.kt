@@ -508,10 +508,12 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             engineName = (if (m.type == "online") "在线音库:" else "离线音库:") + m.name
             piperMode = Voices.isPiper(m)
             piperKind = if (m.type == "piperplus") 2 else if (m.id.startsWith("vits-piper-zh")) 1 else 0
+            Sent.weakCut = piperKind != 1
             Sent.minLen = if (piperMode) 9 else 5
         } else {
             piperMode = false
             piperKind = 0
+            Sent.weakCut = true
             Sent.minLen = 5
             if (!ttsReady) {
                 pendingPlay = true
@@ -792,7 +794,6 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     if (Sent.speakable(st)) {
                         val synth = when (kind) {
                             2 -> Sent.softEnd(st)
-                            1 -> "，" + st
                             else -> st
                         }
                         val r = try {
@@ -809,7 +810,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                         val sr = r.second
                         val audio = when (kind) {
                             1 -> Voices.polish(r.first, sr, false, 0, 60, 0.004f)
-                            2 -> Voices.polish(r.first, sr, true, 30, 160, 0.002f)
+                            2 -> Voices.stretchTail(Voices.polish(r.first, sr, true, 30, 120, 0.002f), sr, Voices.tailStretch())
                             else -> r.first
                         }
                         val lead = if (kind == 2) sr * 60 / 1000 else 0

@@ -5,6 +5,10 @@ object Sent {
     @JvmField
     var minLen = 5
 
+    @Volatile
+    @JvmField
+    var weakCut = true
+
     private const val STRONG = "。！？!?…‼⁇."
     private const val WEAK = "，,、；;：:"
     private const val CLOSE = "」』”’）)】》〉\"'"
@@ -16,7 +20,7 @@ object Sent {
         val n = s.length
         while (i < n) {
             val c = s[i]
-            if (STRONG.indexOf(c) >= 0 || WEAK.indexOf(c) >= 0) {
+            if (STRONG.indexOf(c) >= 0 || (weakCut && WEAK.indexOf(c) >= 0)) {
                 var j = i + 1
                 while (j < n && (STRONG.indexOf(s[j]) >= 0 || WEAK.indexOf(s[j]) >= 0 || CLOSE.indexOf(s[j]) >= 0)) j++
                 if (c == '.' && j < n && !s[j].isWhitespace()) {
