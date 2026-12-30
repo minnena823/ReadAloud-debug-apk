@@ -305,65 +305,61 @@ object MobiReader {
 }
 
 object PdfReader {
+    private fun unwrap(e: Throwable): Throwable = if (e is java.lang.reflect.InvocationTargetException && e.cause != null) e.cause!! else e
+
     fun read(ctx: Context, f: File, base: String): RawBook {
-        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(ctx.applicationContext)
-        val doc = com.tom_roush.pdfbox.pdmodel.PDDocument.load(f, com.tom_roush.pdfbox.io.MemoryUsageSetting.setupTempFileOnly())
+        val docCls: Class<*>
+        val stripCls: Class<*>
         try {
-            if (doc.isEncrypted) throw IllegalStateException("这个 PDF 有密码保护,无法导入")
-            val pages = doc.numberOfPages
-            val stripper = com.tom_roush.pdfbox.text.PDFTextStripper()
+            Class.forName("com.tom_roush.pdfbox.android.PDFBoxResourceLoader")
+                .getMethod("init", Context::class.java).invoke(null, ctx.applicationContext)
+            docCls = Class.forName("com.tom_roush.pdfbox.pdmodel.PDDocument")
+            stripCls = Class.forName("com.tom_roush.pdfbox.text.PDFTextStripper")
+        } catch (e: ClassNotFoundException) {
+            throw IllegalStateException("导入 PDF 需要先在 app/build.gradle.kts 里加入 pdfbox-android 依赖")
+        }
+        val musCls = Class.forName("com.tom_roush.pdfbox.io.MemoryUsageSetting")
+        val doc: Any
+        try {
+            val mus = musCls.getMethod("setupTempFileOnly").invoke(null)
+            doc = docCls.getMethod("load", File::class.java, musCls).invoke(null, f, mus)!!
+        } catch (e: Throwable) {
+            throw IllegalStateException("无法打开这个 PDF:" + (unwrap(e).message ?: ""))
+        }
+        try {
+            if (docCls.getMethod("isEncrypted").invoke(doc) as Boolean) throw IllegalStateException("这个 PDF 有密码保护,无法导入")
+            val pages = docCls.getMethod("getNumberOfPages").invoke(doc) as Int
+            val stripper = stripCls.getDeclaredConstructor().newInstance()
+            val setStart = stripCls.getMethod("setStartPage", Int::class.javaPrimitiveType)
+            val setEnd = stripCls.getMethod("setEndPage", Int::class.javaPrimitiveType)
+            val getText = stripCls.getMethod("getText", docCls)
             val pageText = ArrayList<String>()
             for (i in 1..pages) {
-                stripper.startPage = i
-                stripper.endPage = i
-                pageText.add(stripper.getText(doc))
+                setStart.invoke(stripper, i)
+                setEnd.invoke(stripper, i)
+                pageText.add(getText.invoke(stripper, doc) as String)
             }
             if (pageText.all { it.isBlank() }) throw IllegalStateException("这个 PDF 是扫描图片,没有可读的文字(需要先做文字识别)")
             var title = base
             var author = ""
             try {
-                doc.documentInformation?.title?.let { if (it.isNotBlank()) title = it }
-                doc.documentInformation?.author?.let { author = it }
-            } catch (e: Throwable) {
-            }
-            val marks = ArrayList<Pair<String, Int>>()
-            try {
-                var item = doc.documentCatalog.documentOutline?.firstChild
-                while (item != null) {
-                    val pg = item.findDestinationPage(doc)
-                    val idx = if (pg != null) doc.pages.indexOf(pg) else -1
-                    if (idx >= 0) marks.add(Pair(item.title ?: "", idx))
-                    item = item.nextSibling
+                val info = docCls.getMethod("getDocumentInformation").invoke(doc)
+                if (info != null) {
+                    (info.javaClass.getMethod("getTitle").invoke(info) as? String)?.let { if (it.isNotBlank()) title = it }
+                    (info.javaClass.getMethod("getAuthor").invoke(info) as? String)?.let { author = it }
                 }
             } catch (e: Throwable) {
             }
             val chapters = ArrayList<Pair<String, List<String>>>()
-            val valid = marks.sortedBy { it.second }.distinctBy { it.second }
-            if (valid.size >= 2) {
-                for ((i, mk) in valid.withIndex()) {
-                    val endP = if (i + 1 < valid.size) valid[i + 1].second else pages
-                    val sb = StringBuilder()
-                    for (p in mk.second until endP) sb.append(pageText[p]).append("\n")
-                    val ps = paragraphs(sb.toString())
-                    if (ps.isNotEmpty()) chapters.add(Pair(mk.first.ifBlank { "第" + (i + 1) + "章" }, ps))
-                }
-                if (valid[0].second > 0) {
-                    val sb = StringBuilder()
-                    for (p in 0 until valid[0].second) sb.append(pageText[p]).append("\n")
-                    val ps = paragraphs(sb.toString())
-                    if (ps.isNotEmpty()) chapters.add(0, Pair("前言", ps))
-                }
-            } else {
-                val step = 10
-                var s = 0
-                while (s < pages) {
-                    val e = minOf(pages, s + step)
-                    val sb = StringBuilder()
-                    for (p in s until e) sb.append(pageText[p]).append("\n")
-                    val ps = paragraphs(sb.toString())
-                    if (ps.isNotEmpty()) chapters.add(Pair("第 " + (s + 1) + "-" + e + " 页", ps))
-                    s = e
-                }
+            val step = 10
+            var s = 0
+            while (s < pages) {
+                val e = minOf(pages, s + step)
+                val sb = StringBuilder()
+                for (p in s until e) sb.append(pageText[p]).append("\n")
+                val ps = paragraphs(sb.toString())
+                if (ps.isNotEmpty()) chapters.add(Pair("第 " + (s + 1) + "-" + e + " 页", ps))
+                s = e
             }
             var cover: ByteArray? = null
             try {
@@ -384,7 +380,10 @@ object PdfReader {
             }
             return RawBook(title, author, chapters, cover)
         } finally {
-            doc.close()
+            try {
+                docCls.getMethod("close").invoke(doc)
+            } catch (e: Throwable) {
+            }
         }
     }
 
