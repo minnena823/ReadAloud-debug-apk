@@ -1,4 +1,4 @@
-# 书叶集 (ReadAloud)
+# 书叶集 (Vleaf)
 
 功能:导入 epub/txt、自动分章、使用 Google 语音合成朗读(语速/语调可调)、字体大小、悬浮窗控制、
 书架文件夹(新建/重命名/删除)、拖拽排序与拖进文件夹、收藏、书签、搜索、扫描手机文件夹导入。
@@ -51,13 +51,3 @@
 - 书单(原听单)重做:播放全部、顺序/乱序/单本循环、拖动排序、三点菜单、右上角菜单;底部迷你播放条(上一本/暂停/下一本,点封面进入阅读)。
 - 书单页的收藏、书签、最近阅读新增搜索。
 
-## 方式 A:不装任何软件,用 GitHub 在线编译 APK
-1. 注册/登录 github.com,新建一个私有仓库 (New repository)。
-2. 把本压缩包解压后的全部文件(含隐藏的 .github 文件夹)上传到仓库根目录。
-3. 打开仓库的 Actions 页 -> Build APK -> Run workflow。
-4. 约 3~6 分钟后,进入这次运行记录,在 Artifacts 里下载 ReadAloud-debug-apk,解压得到 app-debug.apk,发到手机安装。
-
-## 方式 B:Android Studio
-1. 安装 Android Studio,File -> Open 选择本文件夹,等待 Gradle 同步完成。
-2. 菜单 Build -> Build Bundle(s)/APK(s) -> Build APK(s)。
-3. APK 在 app/build/outputs/apk/debug/app-debug.apk。
