@@ -34,7 +34,7 @@ class AdvFilter {
         if (b.author in authorEx) return false
         if (cpIn.isNotEmpty() && b.cp !in cpIn) return false
         if (b.cp in cpEx) return false
-        val w = b.extra["作品"] ?: ""
+        val w = b.extra[BookInfo.WORK] ?: ""
         if (workIn.isNotEmpty() && w !in workIn) return false
         if (w in workEx) return false
         if (tagIn.isNotEmpty() && b.tags.none { it in tagIn }) return false
@@ -139,7 +139,7 @@ object AdvancedSearch {
         val coll = java.text.Collator.getInstance(java.util.Locale.CHINA)
         pickRow("作者", Store.books.map { it.author }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.authorIn, null)
         pickRow("CP", Store.books.map { it.cp }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.cpIn, f.cpEx)
-        pickRow("作品", Store.books.map { it.extra["作品"] ?: "" }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.workIn, f.workEx)
+        pickRow("原作", Store.books.map { it.extra[BookInfo.WORK] ?: "" }.filter { it.isNotBlank() }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.workIn, f.workEx)
         pickRow("标签", Store.books.flatMap { it.tags }.distinct().sortedWith { a, b -> coll.compare(a, b) }, f.tagIn, f.tagEx)
         val sv = ScrollView(act)
         sv.addView(col)

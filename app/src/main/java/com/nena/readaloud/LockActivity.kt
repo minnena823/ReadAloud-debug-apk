@@ -1,13 +1,20 @@
 package com.nena.readaloud
 
+import android.animation.ObjectAnimator
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Outline
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -16,16 +23,86 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
+class LockCoverView(ctx: Context) : View(ctx) {
+    var bmp: Bitmap? = null
+        set(v) {
+            field = v
+            invalidate()
+        }
+    var shape = 0
+        set(v) {
+            field = v
+            invalidate()
+        }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun shader(b: Bitmap, d: Float, cx: Float, cy: Float): BitmapShader {
+        val sh = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val sc = maxOf(d / b.width, d / b.height)
+        val m = Matrix()
+        m.setScale(sc, sc)
+        m.postTranslate(cx - b.width * sc / 2f, cy - b.height * sc / 2f)
+        sh.setLocalMatrix(m)
+        return sh
+    }
+
+    override fun onDraw(c: Canvas) {
+        val b = bmp ?: return
+        val s = minOf(width, height).toFloat()
+        val cx = width / 2f
+        val cy = height / 2f
+        when (shape) {
+            0 -> {
+                p.shader = null
+                p.style = Paint.Style.FILL
+                p.color = 0x40000000
+                c.drawCircle(cx, cy, s / 2f, p)
+                p.color = 0xFF0B0B0B.toInt()
+                c.drawCircle(cx, cy, s * 0.44f, p)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1f
+                p.color = 0x14FFFFFF
+                var r = s * 0.31f
+                while (r < s * 0.43f) {
+                    c.drawCircle(cx, cy, r, p)
+                    r += s * 0.02f
+                }
+                p.style = Paint.Style.FILL
+                p.shader = shader(b, s * 0.56f, cx, cy)
+                c.drawCircle(cx, cy, s * 0.28f, p)
+                p.shader = null
+                p.color = 0xFF0B0B0B.toInt()
+                c.drawCircle(cx, cy, s * 0.025f, p)
+            }
+            1 -> {
+                p.shader = shader(b, s * 0.9f, cx, cy)
+                c.drawCircle(cx, cy, s * 0.45f, p)
+            }
+            2 -> {
+                val d = s * 0.9f
+                p.shader = shader(b, d, cx, cy)
+                c.drawRoundRect(RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), s * 0.07f, s * 0.07f, p)
+            }
+            else -> {
+                val d = s * 0.9f
+                p.shader = shader(b, d, cx, cy)
+                c.drawRect(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2, p)
+            }
+        }
+    }
+}
+
 class LockActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var cover: ImageView
+    private lateinit var root: FrameLayout
+    private lateinit var cover: LockCoverView
     private lateinit var title: TextView
     private lateinit var sub: TextView
     private lateinit var play: ImageView
@@ -33,8 +110,12 @@ class LockActivity : Activity() {
     private lateinit var mode: ImageView
     private lateinit var listRow: LinearLayout
     private lateinit var modeLabel: TextView
-    private var shownBook: String? = null
+    private lateinit var fill: View
+    private lateinit var rest: View
+    private lateinit var progLabel: TextView
+    private var shownKey: String? = null
     private var rx: BroadcastReceiver? = null
+    private var spin: ObjectAnimator? = null
     private val modeNames = arrayOf("顺序播放", "乱序播放", "单本循环")
     private val tick = object : Runnable {
         override fun run() {
@@ -52,10 +133,7 @@ class LockActivity : Activity() {
         v.alpha = alpha
         v.setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
         v.setOnClickListener { click() }
-        v.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).also {
-            it.leftMargin = dp(6)
-            it.rightMargin = dp(6)
-        }
+        v.layoutParams = LinearLayout.LayoutParams(0, dp(sizeDp), 1f)
         return v
     }
 
@@ -91,11 +169,11 @@ class LockActivity : Activity() {
     }
 
     private fun slider(): FrameLayout {
-        val trackH = dp(56)
-        val knob = dp(48)
+        val trackH = dp(54)
+        val knob = dp(46)
         val track = FrameLayout(this)
         track.background = GradientDrawable().also {
-            it.setColor(0x24FFFFFF)
+            it.setColor(0x22FFFFFF)
             it.cornerRadius = trackH / 2f
         }
         val hint = TextView(this)
@@ -131,9 +209,7 @@ class LockActivity : Activity() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (v.translationX > maxX * 0.8f) {
-                        unlock()
-                    }
+                    if (v.translationX > maxX * 0.8f) unlock()
                     v.animate().translationX(0f).setDuration(180).start()
                     hint.animate().alpha(1f).setDuration(180).start()
                     true
@@ -155,80 +231,82 @@ class LockActivity : Activity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = 0xFF0C0C0E.toInt()
-        val root = FrameLayout(this)
-        root.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1B1D22.toInt(), 0xFF0C0C0E.toInt())
-        )
+        window.navigationBarColor = Color.BLACK
+        root = FrameLayout(this)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.gravity = Gravity.CENTER_HORIZONTAL
-        col.setPadding(dp(28), dp(56), dp(28), dp(28))
+        col.setPadding(dp(24), dp(48), dp(24), dp(24))
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
 
+        cover = LockCoverView(this)
+        val side = resources.displayMetrics.widthPixels - dp(24)
+        col.addView(cover, LinearLayout.LayoutParams(side, side).also {
+            it.gravity = Gravity.CENTER_HORIZONTAL
+            it.bottomMargin = dp(8)
+        })
         col.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
-        cover = ImageView(this)
-        cover.scaleType = ImageView.ScaleType.CENTER_CROP
-        cover.clipToOutline = true
-        cover.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, o: Outline) {
-                o.setRoundRect(0, 0, v.width, v.height, dp(18).toFloat())
-            }
-        }
-        cover.elevation = dp(12).toFloat()
-        col.addView(cover, LinearLayout.LayoutParams(dp(220), dp(220)).also { it.bottomMargin = dp(32) })
 
         title = TextView(this)
         title.setTextColor(Color.WHITE)
-        title.textSize = 24f
+        title.textSize = 22f
         title.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        title.gravity = Gravity.CENTER
-        title.maxLines = 3
+        title.maxLines = 2
+        title.ellipsize = android.text.TextUtils.TruncateAt.END
         sub = TextView(this)
         sub.setTextColor(0x99FFFFFF.toInt())
         sub.textSize = 14f
-        sub.gravity = Gravity.CENTER
-        sub.setPadding(0, dp(8), 0, dp(36))
+        sub.maxLines = 1
+        sub.setPadding(0, dp(6), 0, dp(18))
         col.addView(title, LinearLayout.LayoutParams(-1, -2))
         col.addView(sub, LinearLayout.LayoutParams(-1, -2))
 
+        val bar = LinearLayout(this)
+        bar.gravity = Gravity.CENTER_VERTICAL
+        fill = View(this)
+        fill.setBackgroundColor(Color.WHITE)
+        rest = View(this)
+        rest.setBackgroundColor(0x40FFFFFF)
+        bar.addView(fill, LinearLayout.LayoutParams(0, dp(2), 0f))
+        bar.addView(rest, LinearLayout.LayoutParams(0, dp(2), 1f))
+        col.addView(bar, LinearLayout.LayoutParams(-1, dp(12)))
+        progLabel = TextView(this)
+        progLabel.setTextColor(0x80FFFFFF.toInt())
+        progLabel.textSize = 11f
+        progLabel.setPadding(0, dp(4), 0, dp(10))
+        col.addView(progLabel, LinearLayout.LayoutParams(-1, -2))
+
         val row = LinearLayout(this)
-        row.gravity = Gravity.CENTER
-        mode = ibtn(R.drawable.ic_toc, 44, 11, 0.8f) {
+        row.gravity = Gravity.CENTER_VERTICAL
+        mode = ibtn(R.drawable.ic_toc, 48, 13, 0.8f) {
             Prefs.plMode = (Prefs.plMode + 1) % 3
             SpeakService.instance?.setPlMode(Prefs.plMode)
             refresh()
         }
         row.addView(mode)
-        row.addView(ibtn(R.drawable.ic_prev, 52, 12, 1f) { SpeakService.instance?.stepSent(-1) })
-        play = ibtn(R.drawable.ic_pause, 72, 18, 1f) { SpeakService.instance?.toggle() }
-        play.setColorFilter(0xFF111111.toInt())
-        play.background = GradientDrawable().also {
-            it.shape = GradientDrawable.OVAL
-            it.setColor(Color.WHITE)
-        }
+        row.addView(ibtn(R.drawable.ic_prev, 56, 14, 1f) { SpeakService.instance?.stepSent(-1) })
+        play = ibtn(R.drawable.ic_pause, 72, 12, 1f) { SpeakService.instance?.toggle() }
         row.addView(play)
-        row.addView(ibtn(R.drawable.ic_next, 52, 12, 1f) { SpeakService.instance?.stepSent(1) })
-        fav = ibtn(R.drawable.ic_heart, 44, 11, 0.8f) {
+        row.addView(ibtn(R.drawable.ic_next, 56, 14, 1f) { SpeakService.instance?.stepSent(1) })
+        fav = ibtn(R.drawable.ic_heart, 48, 13, 0.8f) {
             SpeakService.instance?.toggleFavorite()
             refresh()
         }
         row.addView(fav)
-        col.addView(row)
+        col.addView(row, LinearLayout.LayoutParams(-1, dp(76)))
 
         listRow = LinearLayout(this)
         listRow.gravity = Gravity.CENTER
-        listRow.setPadding(0, dp(14), 0, 0)
         listRow.addView(textBtn("上一本") { SpeakService.instance?.plPrev() })
         modeLabel = TextView(this)
         modeLabel.setTextColor(0x80FFFFFF.toInt())
         modeLabel.textSize = 12f
         listRow.addView(modeLabel)
         listRow.addView(textBtn("下一本") { SpeakService.instance?.plNext() })
-        col.addView(listRow)
+        col.addView(listRow, LinearLayout.LayoutParams(-1, -2))
 
-        col.addView(View(this), LinearLayout.LayoutParams(0, 0, 1.2f))
+        col.addView(View(this), LinearLayout.LayoutParams(0, dp(14)))
         col.addView(slider())
+        setBg(null)
         setContentView(root)
         rx = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
@@ -239,6 +317,22 @@ class LockActivity : Activity() {
             registerReceiver(rx, IntentFilter(Intent.ACTION_USER_PRESENT))
         } catch (e: Throwable) {
         }
+    }
+
+    private fun setBg(bmp: Bitmap?) {
+        var top = 0xFF22242A.toInt()
+        if (bmp != null) {
+            try {
+                val px = Bitmap.createScaledBitmap(bmp, 1, 1, true).getPixel(0, 0)
+                val hsv = FloatArray(3)
+                Color.colorToHSV(px, hsv)
+                hsv[1] = (hsv[1] * 0.8f).coerceAtMost(0.7f)
+                hsv[2] = 0.28f
+                top = Color.HSVToColor(hsv)
+            } catch (e: Throwable) {
+            }
+        }
+        root.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, 0xFF0A0A0B.toInt()))
     }
 
     private fun refresh() {
@@ -262,20 +356,43 @@ class LockActivity : Activity() {
         )
         modeLabel.text = modeNames[Prefs.plMode.coerceIn(0, 2)]
         listRow.visibility = if (s.plActive) View.VISIBLE else View.GONE
-        val showCover = getSharedPreferences("settings_hub", MODE_PRIVATE).getBoolean("lock_cover", true)
-        if (shownBook != bk?.id) {
-            shownBook = bk?.id
+        val total = maxOf(1, s.paras.size)
+        val frac = (s.para.toFloat() / total).coerceIn(0f, 1f)
+        (fill.layoutParams as LinearLayout.LayoutParams).weight = frac
+        (rest.layoutParams as LinearLayout.LayoutParams).weight = 1f - frac
+        fill.requestLayout()
+        progLabel.text = "本章 " + (s.para + 1).coerceAtMost(total) + " / " + total + " 段"
+        val sp = getSharedPreferences("settings_hub", MODE_PRIVATE)
+        val showCover = sp.getBoolean("lock_cover", true)
+        val shape = sp.getInt("lock_shape", 0)
+        val key = (bk?.id ?: "") + showCover + shape
+        if (shownKey != key) {
+            shownKey = key
             val bmp = try {
                 if (showCover && bk != null) Covers.load(bk) else null
             } catch (e: Throwable) {
                 null
             }
-            if (bmp != null) {
-                cover.setImageBitmap(bmp)
-                cover.visibility = View.VISIBLE
-            } else {
-                cover.visibility = View.GONE
+            cover.shape = shape
+            cover.bmp = bmp
+            cover.visibility = if (bmp != null) View.VISIBLE else View.GONE
+            setBg(bmp)
+        }
+        val rotating = cover.visibility == View.VISIBLE && shape <= 1
+        if (rotating) {
+            if (spin == null) {
+                spin = ObjectAnimator.ofFloat(cover, View.ROTATION, 0f, 360f).also {
+                    it.duration = 24000
+                    it.interpolator = LinearInterpolator()
+                    it.repeatCount = ObjectAnimator.INFINITE
+                    it.start()
+                }
             }
+            if (s.playing) spin?.let { if (it.isPaused) it.resume() } else spin?.let { if (it.isRunning && !it.isPaused) it.pause() }
+        } else {
+            spin?.cancel()
+            spin = null
+            cover.rotation = 0f
         }
     }
 
@@ -290,6 +407,7 @@ class LockActivity : Activity() {
     }
 
     override fun onDestroy() {
+        spin?.cancel()
         try {
             rx?.let { unregisterReceiver(it) }
         } catch (e: Throwable) {

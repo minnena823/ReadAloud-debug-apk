@@ -514,7 +514,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             engineName = (if (m.type == "online") "在线音库:" else "离线音库:") + m.name
             piperMode = Voices.isPiper(m)
             piperKind = if (m.type == "piperplus") 2 else if (m.id.startsWith("vits-piper-zh")) 1 else 0
-            Sent.weakCut = !(piperKind == 1 && Voices.zhWhole())
+            Sent.weakCut = piperKind != 1
             Sent.minLen = if (piperMode) 9 else 5
         } else {
             piperMode = false

@@ -18,14 +18,46 @@ object ImportConvert {
     fun copyIn(ctx: Context, uri: Uri, folderId: String?): Book? {
         val name = Importer.displayName(ctx, uri)
         val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext == "epub") {
+            val tmp = File(ctx.cacheDir, "chk_" + System.currentTimeMillis() + ".epub")
+            try {
+                ctx.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                val paths = ComicImport.epubImages(tmp)
+                if (paths != null) return ComicImport.importEpubAsComic(ctx, tmp, paths, name.substringBeforeLast('.'), folderId)
+            } catch (e: Throwable) {
+            } finally {
+                tmp.delete()
+            }
+        }
         if (ext !in NEW_EXT) return Importer.copyIn(ctx, uri, folderId)
         val bytesFile = File(ctx.cacheDir, "conv_src_" + System.currentTimeMillis() + "." + ext)
         try {
             ctx.contentResolver.openInputStream(uri)?.use { i -> bytesFile.outputStream().use { o -> i.copyTo(o) } } ?: return null
             val base = name.substringBeforeLast('.')
             val raw = when (ext) {
-                "mobi", "azw3", "azw", "prc" -> MobiReader.read(bytesFile.readBytes(), base)
-                "pdf" -> PdfReader.read(ctx, bytesFile, base)
+                "mobi", "azw3", "azw", "prc" -> {
+                    val bytes = bytesFile.readBytes()
+                    val imgs = try {
+                        MobiReader.images(bytes)
+                    } catch (e: Throwable) {
+                        emptyList()
+                    }
+                    val rb = try {
+                        MobiReader.read(bytes, base)
+                    } catch (e: Throwable) {
+                        if (imgs.size >= 3) null else throw e
+                    }
+                    val chars = rb?.chapters?.sumOf { c -> c.second.sumOf { p -> p.length } } ?: 0
+                    if (imgs.size >= 3 && chars < 3000) {
+                        return ComicImport.importMobiAsComic(ctx, imgs, rb?.title ?: base, rb?.author ?: "", folderId)
+                    }
+                    rb!!
+                }
+                "pdf" -> try {
+                    PdfReader.read(ctx, bytesFile, base)
+                } catch (e: ScannedPdfException) {
+                    return ComicImport.renderPdf(ctx, bytesFile, base, folderId)
+                }
                 "md", "markdown" -> readMd(bytesFile.readBytes(), base)
                 else -> readHtml(bytesFile.readBytes(), base)
             }
@@ -191,6 +223,35 @@ object MobiReader {
         return if (size > 0) rec.copyOf(size) else ByteArray(0)
     }
 
+    fun images(b: ByteArray): List<ByteArray> {
+        if (b.size < 100) return emptyList()
+        val n = u16(b, 76)
+        val offs = IntArray(n) { u32(b, 78 + it * 8) }
+        fun rec(i: Int): ByteArray {
+            val s = offs[i]
+            val e = if (i + 1 < n) offs[i + 1] else b.size
+            return b.copyOfRange(s, e)
+        }
+        var start = 0
+        for (i in 0 until n) {
+            val s = offs[i]
+            if (s + 8 <= b.size && String(b, s, 8, Charsets.ISO_8859_1) == "BOUNDARY" && i + 1 < n) start = i + 1
+        }
+        val r0 = rec(start)
+        val first = if (r0.size > 112) u32(r0, 108) else -1
+        val out = ArrayList<ByteArray>()
+        if (first <= 0) return out
+        for (i in (start + first) until n) {
+            val r = rec(i)
+            if (r.size < 3000) continue
+            val jpg = r[0] == 0xFF.toByte() && r[1] == 0xD8.toByte()
+            val png = r[0] == 0x89.toByte() && r[1] == 'P'.code.toByte()
+            val gif = r[0] == 'G'.code.toByte() && r[1] == 'I'.code.toByte() && r[2] == 'F'.code.toByte()
+            if (jpg || png || gif) out.add(r)
+        }
+        return out
+    }
+
     fun read(b: ByteArray, base: String): RawBook {
         if (b.size < 100) throw IllegalStateException("文件太小,不是有效的 mobi/azw3")
         val n = u16(b, 76)
@@ -339,7 +400,7 @@ object PdfReader {
                 setEnd.invoke(stripper, i)
                 pageText.add(getText.invoke(stripper, doc) as String)
             }
-            if (pageText.all { it.isBlank() }) throw IllegalStateException("这个 PDF 是扫描图片,没有可读的文字(需要先做文字识别)")
+            if (pageText.all { it.isBlank() }) throw ScannedPdfException()
             var title = base
             var author = ""
             try {

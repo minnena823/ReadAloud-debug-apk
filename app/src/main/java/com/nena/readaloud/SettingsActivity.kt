@@ -195,6 +195,14 @@ class SettingsActivity : AppCompatActivity() {
             SettingsHub.setNotifBar(this, on)
             SpeakService.instance?.let { startService(Intent(this, SpeakService::class.java).setAction("fav_refresh")) }
         })
+        val shapes = arrayOf("唱片圆框", "圆形封面", "圆角方框", "直角方框")
+        body.addView(row("锁屏封面形状", shapes[SettingsHub.lockShape(this).coerceIn(0, 3)]) {
+            AlertDialog.Builder(this).setTitle("锁屏封面形状").setSingleChoiceItems(shapes, SettingsHub.lockShape(this)) { d, w ->
+                SettingsHub.setLockShape(this, w)
+                d.dismiss()
+                render()
+            }.show()
+        })
         body.addView(switchRow("锁屏显示封面图", SettingsHub.lockCover(this)) { on -> SettingsHub.setLockCover(this, on) })
     }
 

@@ -26,7 +26,12 @@ import java.util.zip.ZipOutputStream
 object Exporter {
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-    fun buildEpub(b: RawBook): ByteArray {
+    class EpubOpts(
+        val cover: Boolean = true, val chapterTitle: Boolean = true, val indent: Boolean = true,
+        val lineHeight: Float = 1.6f, val serif: Boolean = false, val author: Boolean = true
+    )
+
+    fun buildEpub(b: RawBook, o: EpubOpts = EpubOpts()): ByteArray {
         val bo = ByteArrayOutputStream()
         val z = ZipOutputStream(bo)
         val mime = "application/epub+zip".toByteArray()
@@ -50,7 +55,7 @@ object Exporter {
             ("<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">" +
                 "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>").toByteArray()
         )
-        val hasCover = b.cover != null && b.cover.isNotEmpty()
+        val hasCover = o.cover && b.cover != null && b.cover.isNotEmpty()
         val manifest = StringBuilder()
         val spine = StringBuilder()
         val ncx = StringBuilder()
@@ -62,14 +67,19 @@ object Exporter {
             ncx.append("<navPoint id=\"n$i\" playOrder=\"${i + 1}\"><navLabel><text>${esc(c.first)}</text></navLabel><content src=\"$id.xhtml\"/></navPoint>")
             nav.append("<li><a href=\"$id.xhtml\">${esc(c.first)}</a></li>")
             val body = StringBuilder()
-            body.append("<h1>").append(esc(c.first)).append("</h1>")
+            if (o.chapterTitle) body.append("<h1>").append(esc(c.first)).append("</h1>")
             for (p in c.second) body.append("<p>").append(esc(p)).append("</p>")
             add(
                 "OEBPS/$id.xhtml",
-                ("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/><title>" +
+                ("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/><link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/><title>" +
                     esc(c.first) + "</title></head><body>" + body + "</body></html>").toByteArray()
             )
         }
+        add(
+            "OEBPS/style.css",
+            ("body{line-height:" + o.lineHeight + ";font-family:" + (if (o.serif) "serif" else "sans-serif") + ";}p{margin:0 0 0.6em 0;text-indent:" +
+                (if (o.indent) "2em" else "0") + ";}h1{text-align:center;font-size:1.4em;margin:1em 0;}").toByteArray()
+        )
         if (hasCover) add("OEBPS/cover.jpg", b.cover!!)
         add(
             "OEBPS/toc.ncx",
@@ -85,10 +95,10 @@ object Exporter {
             "OEBPS/content.opf",
             ("<?xml version=\"1.0\" encoding=\"utf-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bid\">" +
                 "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bid\">vleaf-" + System.currentTimeMillis() + "</dc:identifier>" +
-                "<dc:title>" + esc(b.title) + "</dc:title><dc:creator>" + esc(b.author) + "</dc:creator><dc:language>zh</dc:language>" +
+                "<dc:title>" + esc(b.title) + "</dc:title><dc:creator>" + esc(if (o.author) b.author else "") + "</dc:creator><dc:language>zh</dc:language>" +
                 (if (hasCover) "<meta name=\"cover\" content=\"cover-img\"/>" else "") + "</metadata><manifest>" +
                 "<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>" +
-                "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>" +
+                "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>" +
                 (if (hasCover) "<item id=\"cover-img\" href=\"cover.jpg\" media-type=\"image/jpeg\" properties=\"cover-image\"/>" else "") +
                 manifest + "</manifest><spine toc=\"ncx\">" + spine + "</spine></package>").toByteArray()
         )
@@ -309,13 +319,17 @@ object ExportUi {
     private fun safe(s: String) = s.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifEmpty { "book" }
 
     fun show(act: AppCompatActivity, b: Book) {
+        if (b.type == "comic") {
+            Toast.makeText(act, "漫画/图片书暂不支持导出", Toast.LENGTH_SHORT).show()
+            return
+        }
         val items = arrayOf("导出 TXT", "导出 Markdown", "导出长图(选一章)", "导出 EPUB", "导出 PDF")
         AlertDialog.Builder(act).setTitle("导出《" + b.title + "》").setItems(items) { _, w ->
             when (w) {
                 0 -> run(act, "正在导出 TXT…") { r -> msg(Exporter.saveFile(act, safe(b.title) + ".txt", "text/plain", Exporter.toTxt(r).toByteArray())) }.invoke(b)
                 1 -> run(act, "正在导出 Markdown…") { r -> msg(Exporter.saveFile(act, safe(b.title) + ".md", "text/markdown", Exporter.toMd(r).toByteArray())) }.invoke(b)
                 2 -> pickChapter(act, b)
-                3 -> run(act, "正在导出 EPUB…") { r -> msg(Exporter.saveFile(act, safe(b.title) + ".epub", "application/epub+zip", Exporter.buildEpub(r))) }.invoke(b)
+                3 -> epubDialog(act, b)
                 else -> pdfDialog(act, b)
             }
         }.setNegativeButton("取消", null).show()
@@ -364,6 +378,44 @@ object ExportUi {
                     act.runOnUiThread { showDone(act, res, true) }
                 }.start()
             }.setNegativeButton("取消", null).show()
+    }
+
+    private fun epubDialog(act: AppCompatActivity, b: Book) {
+        val box = LinearLayout(act)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(act.dp(20), act.dp(8), act.dp(20), 0)
+        val sels = ArrayList<android.widget.Spinner>()
+        fun row(label: String, opts: Array<String>, def: Int) {
+            val l = TextView(act)
+            l.text = label
+            l.textSize = 13f
+            l.setPadding(0, act.dp(10), 0, 0)
+            box.addView(l)
+            val sp = android.widget.Spinner(act)
+            sp.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_dropdown_item, opts)
+            sp.setSelection(def)
+            box.addView(sp)
+            sels.add(sp)
+        }
+        row("封面图", arrayOf("包含", "不包含"), 0)
+        row("章节标题", arrayOf("显示", "不显示"), 0)
+        row("段首缩进两字", arrayOf("是", "否"), 0)
+        row("行距", arrayOf("1.4 倍", "1.6 倍", "1.8 倍", "2.0 倍"), 1)
+        row("字体", arrayOf("默认(黑体)", "衬线(宋体风格)"), 0)
+        row("作者信息", arrayOf("写入", "不写入"), 0)
+        val sv = android.widget.ScrollView(act)
+        sv.addView(box)
+        AlertDialog.Builder(act).setTitle("EPUB 设置").setView(sv).setNegativeButton("取消", null)
+            .setPositiveButton("导出") { _, _ ->
+                val lh = floatArrayOf(1.4f, 1.6f, 1.8f, 2.0f)
+                val o = Exporter.EpubOpts(
+                    sels[0].selectedItemPosition == 0, sels[1].selectedItemPosition == 0, sels[2].selectedItemPosition == 0,
+                    lh[sels[3].selectedItemPosition], sels[4].selectedItemPosition == 1, sels[5].selectedItemPosition == 0
+                )
+                run(act, "正在导出 EPUB…") { r ->
+                    msg(Exporter.saveFile(act, safe(b.title) + ".epub", "application/epub+zip", Exporter.buildEpub(r, o)))
+                }.invoke(b)
+            }.show()
     }
 
     private fun pdfDialog(act: AppCompatActivity, b: Book) {

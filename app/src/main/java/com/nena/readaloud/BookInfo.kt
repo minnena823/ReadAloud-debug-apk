@@ -171,12 +171,12 @@ class BookInfo(
             eTitle = edit(b.title, "书名")
             eAuthor = edit(b.author, "作者")
             eCp = edit(b.cp, "CP")
-            eWork = edit(b.extra[WORK] ?: "", "作品(所属系列/原作)")
+            eWork = edit(b.extra[WORK] ?: "", "原作")
             eTags = edit(b.tags.joinToString(","), "标签,用逗号分隔")
             content.addView(row("书名", eTitle!!))
             content.addView(row("作者", eAuthor!!))
             content.addView(row("CP", eCp!!))
-            content.addView(row("作品", eWork!!))
+            content.addView(row("原作", eWork!!))
             content.addView(row("标签", eTags!!))
             val box = LinearLayout(act)
             box.orientation = LinearLayout.VERTICAL
@@ -209,7 +209,7 @@ class BookInfo(
             content.addView(row("书名", text(b.title)))
             content.addView(row("作者", text(b.author)))
             content.addView(row("CP", text(b.cp)))
-            content.addView(row("作品", text(b.extra[WORK] ?: "")))
+            content.addView(row("原作", text(b.extra[WORK] ?: "")))
             content.addView(row("标签", text(b.tags.joinToString(" ") { "#$it" })))
             content.addView(row("其他标签", text(b.extra.entries.filter { it.key != WORK }.joinToString("\n") { it.key + ":" + it.value })))
         }
@@ -246,6 +246,6 @@ class BookInfo(
     }
 
     companion object {
-        const val WORK = "作品"
+        const val WORK = "原作"
     }
 }

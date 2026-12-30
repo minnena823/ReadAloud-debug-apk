@@ -73,8 +73,8 @@ class MainActivity : AppCompatActivity() {
     private var measuring = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val collator: Collator = Collator.getInstance(Locale.CHINA)
-    private val sortNames = arrayOf("手动顺序(置顶可调整)", "导入时间", "修改时间", "拼音顺序(书名)", "作者名称", "CP名称")
-    private val searchNames = arrayOf("书名", "作者", "CP", "作品", "标签")
+    private val sortNames = arrayOf("手动顺序(置顶可调整)", "导入时间", "修改时间", "拼音顺序(书名)", "作者名称", "CP名称", "原作名称")
+    private val searchNames = arrayOf("书名", "作者", "CP", "原作", "标签")
     private val rows = ArrayList<Row>()
     private val panelRows = ArrayList<Row>()
 
@@ -182,6 +182,47 @@ class MainActivity : AppCompatActivity() {
     }
     private val pickTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) scanTree(uri)
+    }
+    private val pickImages = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) imagesToBook(ComicImport.collectUris(this, uris))
+    }
+    private val pickImageTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) Thread {
+            val imgs = ComicImport.collectTree(this, uri)
+            runOnUiThread { imagesToBook(imgs) }
+        }.start()
+    }
+
+    private fun imagesToBook(imgs: List<ComicImport.Img>) {
+        if (imgs.isEmpty()) {
+            Toast.makeText(this, "没有找到图片(支持 jpg/png/webp/gif)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val fmts = arrayOf("漫画包(推荐,直接阅读)", "PDF(另存一份到 下载/书叶集)", "EPUB(另存一份到 下载/书叶集)")
+        input("书名(共 " + imgs.size + " 张图片)", "新漫画") { title ->
+            AlertDialog.Builder(this).setTitle("生成格式").setItems(fmts) { _, w ->
+                Toast.makeText(this, "正在生成,图片多时需要一会儿…", Toast.LENGTH_LONG).show()
+                val folderId = if (page == 0) openFolder?.id else null
+                Thread {
+                    val res = try {
+                        ComicImport.fromImages(this, imgs, title.ifBlank { "新漫画" }.trim(), w, folderId)
+                    } catch (e: Throwable) {
+                        Pair(null, "失败:" + (e.message ?: e.javaClass.simpleName))
+                    }
+                    runOnUiThread {
+                        val b = res.first
+                        if (b != null) {
+                            val added = Store.addBook(b)
+                            Store.save()
+                            rebuild()
+                            Toast.makeText(this, "已导入《" + added.title + "》 " + res.second, Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(this, "生成失败 " + res.second, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            }.show()
+        }
     }
 
     private fun gridMode(): Boolean = Prefs.view == 0 && tab != 2 && tab != 3 && tab >= 0
@@ -636,7 +677,7 @@ class MainActivity : AppCompatActivity() {
                 0 -> b.title.lowercase().contains(q)
                 1 -> b.author.lowercase().contains(q)
                 2 -> b.cp.lowercase().contains(q)
-                3 -> (b.extra["作品"] ?: "").lowercase().contains(q)
+                3 -> (b.extra[BookInfo.WORK] ?: "").lowercase().contains(q)
                 else -> b.tags.any { it.lowercase().contains(q) }
             }
             if (!ok) return false
@@ -720,23 +761,25 @@ class MainActivity : AppCompatActivity() {
         for ((i, n) in searchNames.withIndex()) {
             val c = TextView(this)
             c.text = n
-            c.textSize = 13f
+            c.textSize = 12f
+            c.maxLines = 1
             c.gravity = Gravity.CENTER
-            c.setPadding(dp(12), dp(5), dp(12), dp(5))
+            c.setPadding(dp(2), dp(6), dp(2), dp(6))
             c.setOnClickListener {
                 searchField = i
                 updateModeChips()
                 rebuild()
             }
-            val lp = LinearLayout.LayoutParams(-2, -2)
-            lp.rightMargin = dp(8)
+            val lp = LinearLayout.LayoutParams(0, -2, 1f)
+            lp.rightMargin = dp(6)
             modeRow.addView(c, lp)
             modeChips.add(c)
         }
-        modeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         advBtn = TextView(this)
-        advBtn.textSize = 13f
-        advBtn.setPadding(dp(8), dp(6), 0, dp(6))
+        advBtn.textSize = 12f
+        advBtn.maxLines = 1
+        advBtn.gravity = Gravity.CENTER
+        advBtn.setPadding(dp(2), dp(6), dp(2), dp(6))
         advBtn.setOnClickListener {
             AdvancedSearch.show(this, adv) {
                 adv = it
@@ -744,7 +787,7 @@ class MainActivity : AppCompatActivity() {
                 rebuild()
             }
         }
-        modeRow.addView(advBtn)
+        modeRow.addView(advBtn, LinearLayout.LayoutParams(0, -2, 1.8f))
         searchBox.addView(modeRow)
         shell.addView(searchBox)
 
@@ -1123,6 +1166,8 @@ class MainActivity : AppCompatActivity() {
             pm.menu.add(0, 2, 1, "导入文件")
             pm.menu.add(0, 3, 2, "扫描文件夹并导入")
             pm.menu.add(0, 4, 3, "新建文件夹")
+            pm.menu.add(0, 6, 4, "图片转漫画/PDF/EPUB(多选图片)")
+            pm.menu.add(0, 7, 5, "图片转漫画/PDF/EPUB(选文件夹)")
         } else {
             pm.menu.add(0, 5, 0, "新建书单")
         }
@@ -1145,6 +1190,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 5 -> playlistPage.newList()
+                6 -> pickImages.launch(arrayOf("image/*"))
+                7 -> pickImageTree.launch(null)
             }
             true
         }
@@ -1236,8 +1283,12 @@ class MainActivity : AppCompatActivity() {
                 val c = emptyLast(a.author, b.author)
                 if (c != 0) c else collator.compare(a.title, b.title)
             }
-            else -> Comparator<Book> { a, b ->
+            5 -> Comparator<Book> { a, b ->
                 val c = emptyLast(a.cp, b.cp)
+                if (c != 0) c else collator.compare(a.title, b.title)
+            }
+            else -> Comparator<Book> { a, b ->
+                val c = emptyLast(a.extra[BookInfo.WORK] ?: "", b.extra[BookInfo.WORK] ?: "")
                 if (c != 0) c else collator.compare(a.title, b.title)
             }
         }
@@ -1665,17 +1716,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bookMenu(b: Book) {
-        val items = arrayOf("书籍设置", "设置作品", "移动文件夹", "导出", "删除")
+        val items = arrayOf("书籍设置", "移动文件夹", "导出", "删除")
         AlertDialog.Builder(this).setTitle(b.title).setItems(items) { _, w ->
             when (w) {
                 0 -> showBookInfo(b)
-                1 -> input("作品(所属系列/原作)", b.extra["作品"] ?: "") { v ->
-                    if (v.isBlank()) b.extra.remove("作品") else b.extra["作品"] = v.trim()
-                    Store.save()
-                    rebuild()
-                }
-                2 -> moveDialog(b)
-                3 -> ExportUi.show(this, b)
+                1 -> moveDialog(b)
+                2 -> ExportUi.show(this, b)
                 else -> confirm("删除《${b.title}》?书签也会一起删除。") {
                     Store.deleteBook(b)
                     Store.save()
@@ -1695,6 +1741,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openBook(b: Book, ch: Int, para: Int) {
+        if (b.type == "comic") {
+            startActivity(Intent(this, ComicActivity::class.java).putExtra("id", b.id).putExtra("page", ch))
+            return
+        }
         startActivity(
             Intent(this, ReaderActivity::class.java).putExtra("id", b.id).putExtra("ch", ch).putExtra("para", para)
         )
