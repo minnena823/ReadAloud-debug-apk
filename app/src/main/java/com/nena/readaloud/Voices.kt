@@ -979,7 +979,8 @@ object Voices {
         } else {
             OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
-                    model = onnx, lexicon = lex, tokens = tokens, dataDir = espeak, dictDir = dict
+                    model = onnx, lexicon = lex, tokens = tokens, dataDir = espeak, dictDir = dict,
+                    noiseScale = 0.5f, noiseScaleW = 0.35f
                 ),
                 numThreads = threads, debug = false, provider = "cpu"
             )

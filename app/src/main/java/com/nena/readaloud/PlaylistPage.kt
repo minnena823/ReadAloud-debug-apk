@@ -47,6 +47,14 @@ class PlaylistPage(private val act: AppCompatActivity) {
     private var lastClickId: String? = null
     private var lastClickAt = 0L
     private val adapter = Ad()
+    private var overviewGrid: Boolean
+        get() = act.getSharedPreferences("shelf", android.content.Context.MODE_PRIVATE).getBoolean("pl_grid", false)
+        set(v) = act.getSharedPreferences("shelf", android.content.Context.MODE_PRIVATE).edit().putBoolean("pl_grid", v).apply()
+
+    fun toggleOverviewView() {
+        overviewGrid = !overviewGrid
+        refresh()
+    }
     private lateinit var helper: ItemTouchHelper
     private val modeNames = arrayOf("顺序阅读", "乱序阅读", "单本循环")
     private val modeIcons = intArrayOf(R.drawable.ic_toc, R.drawable.ic_shuffle, R.drawable.ic_repeat)
@@ -125,7 +133,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
 
     inner class Ad : RecyclerView.Adapter<VH>() {
         override fun getItemCount(): Int = count()
-        override fun getItemViewType(position: Int): Int = if (cur?.grid == true) 2 else 1
+        override fun getItemViewType(position: Int): Int = if ((cur?.grid ?: overviewGrid)) 2 else 1
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH = VH(
             LayoutInflater.from(parent.context)
@@ -171,6 +179,10 @@ class PlaylistPage(private val act: AppCompatActivity) {
                 h.itemView.setOnClickListener {
                     cur = p
                     refresh()
+                }
+                h.itemView.setOnLongClickListener {
+                    helper.startDrag(h)
+                    true
                 }
                 return
             }
@@ -269,9 +281,10 @@ class PlaylistPage(private val act: AppCompatActivity) {
         }
         helper = ItemTouchHelper(object : ItemTouchHelper.Callback() {
             override fun getMovementFlags(r: RecyclerView, vh: RecyclerView.ViewHolder): Int {
-                val pl = cur ?: return 0
                 if (edit) return 0
-                val d = if (pl.grid) {
+                val pl = cur
+                val g = if (pl == null) overviewGrid else pl.grid
+                val d = if (g) {
                     ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT
                 } else {
                     ItemTouchHelper.UP or ItemTouchHelper.DOWN
@@ -281,18 +294,30 @@ class PlaylistPage(private val act: AppCompatActivity) {
 
             override fun isLongPressDragEnabled(): Boolean = false
             override fun onMove(r: RecyclerView, vh: RecyclerView.ViewHolder, t: RecyclerView.ViewHolder): Boolean {
-                val pl = cur ?: return false
+                val pl = cur
                 val a = vh.bindingAdapterPosition
                 val b = t.bindingAdapterPosition
                 if (a < 0 || b < 0) return false
-                Collections.swap(pl.items, a, b)
+                if (pl == null) Collections.swap(Store.playlists, a, b) else Collections.swap(pl.items, a, b)
                 adapter.notifyItemMoved(a, b)
                 return true
             }
 
             override fun onSwiped(vh: RecyclerView.ViewHolder, d: Int) {}
+            override fun onSelectedChanged(vh: RecyclerView.ViewHolder?, actionState: Int) {
+                super.onSelectedChanged(vh, actionState)
+                if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && vh != null) {
+                    vh.itemView.scaleX = 1.05f
+                    vh.itemView.scaleY = 1.05f
+                    vh.itemView.alpha = 0.92f
+                }
+            }
+
             override fun clearView(r: RecyclerView, vh: RecyclerView.ViewHolder) {
                 super.clearView(r, vh)
+                vh.itemView.scaleX = 1f
+                vh.itemView.scaleY = 1f
+                vh.itemView.alpha = 1f
                 Store.save()
             }
         })
@@ -484,7 +509,7 @@ class PlaylistPage(private val act: AppCompatActivity) {
         rv.setBackgroundColor(Pal.bg)
         emptyTv.setTextColor(Pal.sub)
         if (pl == null) edit = false
-        rv.layoutManager = if (pl != null && pl.grid) GridLayoutManager(act, 3) else LinearLayoutManager(act)
+        rv.layoutManager = if ((pl != null && pl.grid) || (pl == null && overviewGrid)) GridLayoutManager(act, 3) else LinearLayoutManager(act)
         buildTop()
         buildBottom()
         emptyTv.text = if (pl == null) "还没有书单\n点右上角「＋」新建" else "书单是空的\n点右上角「⋯」选择「增加文件」"

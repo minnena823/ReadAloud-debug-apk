@@ -310,6 +310,10 @@ class ComicActivity : AppCompatActivity() {
         pageTv = TextView(this)
         pageTv.setTextColor(0xCCFFFFFF.toInt())
         pageTv.textSize = 12f
+        pageTv.setSingleLine()
+        pageTv.ellipsize = android.text.TextUtils.TruncateAt.END
+        pageTv.gravity = Gravity.CENTER
+        pageTv.textAlignment = View.TEXT_ALIGNMENT_CENTER
         val mid = LinearLayout(this)
         mid.orientation = LinearLayout.VERTICAL
         bottom.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
@@ -486,23 +490,27 @@ class ComicActivity : AppCompatActivity() {
 
     // ---------- 输入框(与标题左右对齐) ----------
     private fun inputDialog(title: String, hint: String, init: String, multi: Boolean, ok: (String) -> Unit) {
-        val box = FrameLayout(this)
-        box.setPadding(dp(24), dp(4), dp(24), 0)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(24), dp(6), dp(24), 0)
         val et = EditText(this)
         et.setText(init)
         et.setSelection(init.length)
         et.hint = hint
         et.textSize = 15f
-        et.setPadding(0, dp(12), 0, dp(10))
+        et.background = null
+        et.setPadding(0, dp(10), 0, dp(8))
         et.gravity = Gravity.BOTTOM or Gravity.START
-        et.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF1F7A6D.toInt())
         if (multi) {
             et.minLines = 1
             et.maxLines = 5
         } else {
             et.setSingleLine()
         }
-        box.addView(et, FrameLayout.LayoutParams(-1, -2))
+        box.addView(et, LinearLayout.LayoutParams(-1, -2))
+        val line = View(this)
+        line.setBackgroundColor(0xFF1F7A6D.toInt())
+        box.addView(line, LinearLayout.LayoutParams(-1, dp(2)))
         AlertDialog.Builder(this).setTitle(title).setView(box)
             .setPositiveButton("确定") { _, _ -> ok(et.text.toString().trim()) }
             .setNegativeButton("取消", null).show()
@@ -745,8 +753,21 @@ class ComicActivity : AppCompatActivity() {
         rootV.addView(tt)
         val content = FrameLayout(this)
         content.addView(settingsPane())
-        rootV.addView(content, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.55f).toInt()))
+        rootV.addView(content, LinearLayout.LayoutParams(-1, sheetH()))
         dlg.setContentView(rootV)
+        showSheet(dlg)
+    }
+
+    private fun sheetH(): Int {
+        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return (resources.displayMetrics.heightPixels * (if (land) 0.62f else 0.7f)).toInt()
+    }
+
+    private fun showSheet(dlg: BottomSheetDialog) {
+        dlg.setOnShowListener {
+            dlg.behavior.skipCollapsed = true
+            dlg.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        }
         dlg.show()
     }
 
@@ -765,7 +786,7 @@ class ComicActivity : AppCompatActivity() {
         for (n in listOf("目录", "书签", "想法")) tabs.addTab(tabs.newTab().setText(n))
         rootV.addView(tabs, LinearLayout.LayoutParams(-1, -2))
         val content = FrameLayout(this)
-        rootV.addView(content, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.55f).toInt()))
+        rootV.addView(content, LinearLayout.LayoutParams(-1, sheetH()))
         fun fill(i: Int) {
             content.removeAllViews()
             when (i) {
@@ -784,7 +805,7 @@ class ComicActivity : AppCompatActivity() {
         })
         fill(0)
         dlg.setContentView(rootV)
-        dlg.show()
+        showSheet(dlg)
     }
 
     private fun label(t: String): TextView {
@@ -903,9 +924,8 @@ class ComicActivity : AppCompatActivity() {
             sp().edit().putBoolean("thoughts", on).apply()
             refreshBoxes()
         }
-        col.addView(label(""))
         val sp2 = androidx.appcompat.widget.SwitchCompat(this)
-        sp2.text = "合并当前页与下一页(仅翻页模式)"
+        sp2.text = "跨页模式"
         sp2.setTextColor(Pal.text)
         sp2.isChecked = spread
         sp2.setOnCheckedChangeListener { _, on ->
@@ -917,7 +937,7 @@ class ComicActivity : AppCompatActivity() {
         sp2.setPadding(0, dp(10), 0, dp(10))
         col.addView(sp2)
         val rot = androidx.appcompat.widget.SwitchCompat(this)
-        rot.text = "解除竖屏锁定(允许横屏阅读)"
+        rot.text = "允许横屏阅读"
         rot.setTextColor(Pal.text)
         rot.isChecked = gsp().getBoolean("rotate", false)
         rot.setOnCheckedChangeListener { _, on ->
@@ -1126,7 +1146,13 @@ class ComicActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         screenW = resources.displayMetrics.widthPixels
-        zoom.applyLayout()
+        val p = currentPage()
+        zoom.tx = 0f
+        zoom.ty = 0f
+        zoom.post {
+            zoom.applyLayout()
+            applyMode(p)
+        }
     }
 
     override fun onBackPressed() {

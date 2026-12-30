@@ -85,23 +85,24 @@ class MainActivity : AppCompatActivity() {
     private fun markFilterRow(): LinearLayout {
         val row = LinearLayout(this)
         row.gravity = Gravity.CENTER_VERTICAL
-        fun chip(label: String, color: Int?, idx: Int, padH: Int) {
+        fun chip(label: String, color: Int?, idx: Int) {
             val t = TextView(this)
             t.text = label
             t.textSize = if (color != null) 18f else 13f
+            t.maxLines = 1
             t.gravity = Gravity.CENTER
             t.setTextColor(color ?: Pal.text)
-            t.setPadding(padH, dp(6), padH, dp(6))
+            t.setPadding(dp(2), dp(6), dp(2), dp(6))
             if (idx == markColor) t.background = Pal.round((Pal.accent and 0x00FFFFFF) or 0x33000000, dp(14).toFloat())
             t.setOnClickListener {
                 markColor = idx
                 rebuild()
             }
-            row.addView(t, LinearLayout.LayoutParams(-2, -2).also { it.rightMargin = if (color != null) dp(2) else dp(6) })
+            row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).also { it.rightMargin = dp(4) })
         }
-        chip("全部", null, -1, dp(12))
-        chip("漫画", null, -2, dp(12))
-        for (i in BM.colors.indices) chip("●", BM.colors[i], i, dp(14))
+        chip("全部", null, -1)
+        chip("漫画", null, -2)
+        for (i in BM.colors.indices) chip("●", BM.colors[i], i)
         return row
     }
 
@@ -1017,11 +1018,11 @@ class MainActivity : AppCompatActivity() {
         chBtns = listOf(chPrev, chNext)
         chPrev.setOnClickListener { SpeakService.instance?.let { it.gotoChapter(it.chapter - 1) } }
         chNext.setOnClickListener { SpeakService.instance?.let { it.gotoChapter(it.chapter + 1) } }
-        miniBar.addView(chPrev, LinearLayout.LayoutParams(dp(34), dp(34)))
         miniBar.addView(miniPrev, LinearLayout.LayoutParams(dp(40), dp(40)))
+        miniBar.addView(chPrev, LinearLayout.LayoutParams(dp(34), dp(34)))
         miniBar.addView(miniPlay, LinearLayout.LayoutParams(dp(52), dp(52)))
-        miniBar.addView(miniNext, LinearLayout.LayoutParams(dp(40), dp(40)))
         miniBar.addView(chNext, LinearLayout.LayoutParams(dp(34), dp(34)))
+        miniBar.addView(miniNext, LinearLayout.LayoutParams(dp(40), dp(40)))
         val open = View.OnClickListener {
             SpeakService.instance?.book?.let { openBook(it, -1, -1) }
         }
@@ -1030,11 +1031,11 @@ class MainActivity : AppCompatActivity() {
         miniPlay.setOnClickListener { SpeakService.instance?.toggle() }
         miniPrev.setOnClickListener {
             val s = SpeakService.instance ?: return@setOnClickListener
-            if (s.plActive) s.plPrev() else s.gotoChapter(s.chapter - 1)
+            if (s.plActive) s.plPrev() else Toast.makeText(this, "当前不是书单播放", Toast.LENGTH_SHORT).show()
         }
         miniNext.setOnClickListener {
             val s = SpeakService.instance ?: return@setOnClickListener
-            if (s.plActive) s.plNext() else s.gotoChapter(s.chapter + 1)
+            if (s.plActive) s.plNext() else Toast.makeText(this, "当前不是书单播放", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1232,6 +1233,7 @@ class MainActivity : AppCompatActivity() {
             pm.menu.add(0, 4, 5, "新建文件夹")
         } else {
             pm.menu.add(0, 5, 0, "新建书单")
+            if (sub == 0 && playlistPage.cur == null) pm.menu.add(0, 8, 1, "切换视图")
         }
         pm.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -1252,6 +1254,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 5 -> playlistPage.newList()
+                8 -> playlistPage.toggleOverviewView()
                 6 -> pickImages.launch(arrayOf("image/*"))
                 7 -> pickImageTree.launch(null)
             }
@@ -1393,7 +1396,7 @@ class MainActivity : AppCompatActivity() {
             1 -> for (b in sorted(Store.books.filter { it.favorite && matchSearch(it) })) rows.add(Row.B(b))
             2 -> {
                 markRow.removeAllViews()
-                markRow.addView(markFilterRow())
+                markRow.addView(markFilterRow(), LinearLayout.LayoutParams(-1, -2))
                 for (m in Store.bookmarks.filter {
                     it.color != THOUGHT_COLOR && catMatch(it) && markMatch(it)
                 }.sortedByDescending { it.time }) {

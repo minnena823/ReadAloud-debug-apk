@@ -110,6 +110,8 @@ class LockActivity : Activity() {
     private lateinit var mode: ImageView
     private lateinit var listRow: LinearLayout
     private lateinit var modeLabel: TextView
+    private lateinit var bookPrev: ImageView
+    private lateinit var bookNext: ImageView
     private lateinit var fill: View
     private lateinit var rest: View
     private lateinit var progLabel: TextView
@@ -271,45 +273,43 @@ class LockActivity : Activity() {
         bar.addView(rest, LinearLayout.LayoutParams(0, dp(2), 1f))
         col.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).also { it.topMargin = dp(10) })
         progLabel = TextView(this)
-        progLabel.setTextColor(0x80FFFFFF.toInt())
-        progLabel.textSize = 11f
-        progLabel.setPadding(0, dp(8), 0, dp(22))
-        col.addView(progLabel, LinearLayout.LayoutParams(-1, -2))
+        listRow = LinearLayout(this)
+        modeLabel = TextView(this)
 
-        val row = LinearLayout(this)
-        row.gravity = Gravity.CENTER_VERTICAL
-        mode = ibtn(R.drawable.ic_toc, 48, 13, 0.8f) {
+        val sub2 = LinearLayout(this)
+        sub2.gravity = Gravity.CENTER_VERTICAL
+        sub2.setPadding(0, dp(6), 0, dp(14))
+        mode = ibtn(R.drawable.ic_toc, 36, 8, 0.75f) {
             Prefs.plMode = (Prefs.plMode + 1) % 3
             SpeakService.instance?.setPlMode(Prefs.plMode)
             refresh()
         }
-        row.addView(mode)
-        row.addView(ibtn(R.drawable.ic_prev, 56, 14, 1f) { SpeakService.instance?.stepSent(-1) })
-        play = ibtn(R.drawable.ic_pause, 72, 12, 1f) { SpeakService.instance?.toggle() }
-        row.addView(play)
-        row.addView(ibtn(R.drawable.ic_next, 56, 14, 1f) { SpeakService.instance?.stepSent(1) })
-        fav = ibtn(R.drawable.ic_heart, 48, 13, 0.8f) {
+        sub2.addView(mode, LinearLayout.LayoutParams(dp(40), dp(36)))
+        sub2.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        fav = ibtn(R.drawable.ic_heart, 36, 8, 0.75f) {
             SpeakService.instance?.toggleFavorite()
             refresh()
         }
-        row.addView(fav)
-        col.addView(row, LinearLayout.LayoutParams(-1, dp(76)))
-        val chap = LinearLayout(this)
-        chap.gravity = Gravity.CENTER
-        chap.addView(textBtn("‹‹  上一章") { SpeakService.instance?.let { it.gotoChapter(it.chapter - 1) } })
-        chap.addView(View(this), LinearLayout.LayoutParams(dp(28), 1))
-        chap.addView(textBtn("下一章  ››") { SpeakService.instance?.let { it.gotoChapter(it.chapter + 1) } })
-        col.addView(chap, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(4) })
+        sub2.addView(fav, LinearLayout.LayoutParams(dp(40), dp(36)))
+        col.addView(sub2, LinearLayout.LayoutParams(-1, -2))
 
-        listRow = LinearLayout(this)
-        listRow.gravity = Gravity.CENTER
-        listRow.addView(textBtn("上一本") { SpeakService.instance?.plPrev() })
-        modeLabel = TextView(this)
-        modeLabel.setTextColor(0x80FFFFFF.toInt())
-        modeLabel.textSize = 12f
-        listRow.addView(modeLabel)
-        listRow.addView(textBtn("下一本") { SpeakService.instance?.plNext() })
-        col.addView(listRow, LinearLayout.LayoutParams(-1, -2))
+        val row = LinearLayout(this)
+        row.gravity = Gravity.CENTER_VERTICAL
+        bookPrev = ibtn(R.drawable.ic_prev, 52, 13, 1f) {
+            val s = SpeakService.instance
+            if (s != null && s.plActive) s.plPrev() else android.widget.Toast.makeText(this, "当前不是书单播放", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        row.addView(bookPrev)
+        row.addView(ibtn(R.drawable.ic_ch_prev, 52, 13, 1f) { SpeakService.instance?.let { it.gotoChapter(it.chapter - 1) } })
+        play = ibtn(R.drawable.ic_pause, 72, 12, 1f) { SpeakService.instance?.toggle() }
+        row.addView(play)
+        row.addView(ibtn(R.drawable.ic_ch_next, 52, 13, 1f) { SpeakService.instance?.let { it.gotoChapter(it.chapter + 1) } })
+        bookNext = ibtn(R.drawable.ic_next, 52, 13, 1f) {
+            val s = SpeakService.instance
+            if (s != null && s.plActive) s.plNext() else android.widget.Toast.makeText(this, "当前不是书单播放", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        row.addView(bookNext)
+        col.addView(row, LinearLayout.LayoutParams(-1, dp(76)))
 
         col.addView(View(this), LinearLayout.LayoutParams(0, dp(14)))
         col.addView(slider())
@@ -361,14 +361,13 @@ class LockActivity : Activity() {
                 else -> R.drawable.ic_toc
             }
         )
-        modeLabel.text = modeNames[Prefs.plMode.coerceIn(0, 2)]
-        listRow.visibility = if (s.plActive) View.VISIBLE else View.GONE
+        bookPrev.alpha = if (s.plActive) 1f else 0.3f
+        bookNext.alpha = if (s.plActive) 1f else 0.3f
         val total = maxOf(1, s.paras.size)
         val frac = (s.para.toFloat() / total).coerceIn(0f, 1f)
         (fill.layoutParams as LinearLayout.LayoutParams).weight = frac
         (rest.layoutParams as LinearLayout.LayoutParams).weight = 1f - frac
         fill.requestLayout()
-        progLabel.text = "本章 " + (s.para + 1).coerceAtMost(total) + " / " + total + " 段"
         val sp = getSharedPreferences("settings_hub", MODE_PRIVATE)
         val showCover = sp.getBoolean("lock_cover", true)
         val shape = sp.getInt("lock_shape", 0)
@@ -385,7 +384,7 @@ class LockActivity : Activity() {
             cover.visibility = if (bmp != null) View.VISIBLE else View.GONE
             setBg(bmp)
         }
-        val rotating = cover.visibility == View.VISIBLE && shape <= 1
+        val rotating = cover.visibility == View.VISIBLE && shape <= 1 && sp.getBoolean("lock_spin", true)
         if (rotating) {
             if (spin == null) {
                 spin = ObjectAnimator.ofFloat(cover, View.ROTATION, 0f, 360f).also {

@@ -57,41 +57,61 @@ object PauseFix {
         }
         if (gaps.isEmpty()) return x
         val span = (b - a + 1).toFloat()
-        val used = BooleanArray(gaps.size)
-        val inserts = ArrayList<Pair<Int, Int>>()
         val scale = Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)
-        for ((f, m) in marks) {
-            val target = a + f * span
-            var best = -1
-            var bd = Float.MAX_VALUE
-            for ((gi, g) in gaps.withIndex()) {
-                if (used[gi]) continue
-                val d = abs((g[0] + g[1]) / 2f - target)
-                if (d < bd) {
-                    bd = d
-                    best = gi
+        val strong = ArrayList<IntArray>()
+        for (g in gaps) if (g[1] - g[0] >= 6) strong.add(g)
+        val assigned = HashMap<IntArray, Int>()
+        if (strong.size >= marks.size) {
+            val pick = strong.sortedByDescending { it[1] - it[0] }.take(marks.size).sortedBy { it[0] }
+            for ((k, g) in pick.withIndex()) {
+                val d = abs((g[0] + g[1]) / 2f - (a + marks[k].first * span))
+                if (d <= span * 0.15f) assigned[g] = marks[k].second
+            }
+        } else {
+            val used = HashSet<IntArray>()
+            for ((f, m) in marks) {
+                var best: IntArray? = null
+                var bd = Float.MAX_VALUE
+                for (g in strong) {
+                    if (g in used) continue
+                    val d = abs((g[0] + g[1]) / 2f - (a + f * span))
+                    if (d < bd) {
+                        bd = d
+                        best = g
+                    }
+                }
+                if (best != null && bd <= span * 0.06f) {
+                    used.add(best)
+                    assigned[best] = m
                 }
             }
-            if (best < 0 || bd > span * 0.12f) continue
-            used[best] = true
-            val g = gaps[best]
-            val have = (g[1] - g[0]) * win
-            val want = (sr * m * scale / 1000f).toInt()
-            val extra = want - have
-            if (extra > sr / 50) inserts.add(Pair(((g[0] + g[1]) / 2) * win, extra))
         }
-        if (inserts.isEmpty()) return x
-        inserts.sortBy { it.first }
-        var totalExtra = 0
-        for (p in inserts) totalExtra += p.second
-        val out = FloatArray(x.size + totalExtra)
+        val ops = ArrayList<IntArray>()
+        val keep = sr * 50 / 1000
+        for (g in gaps) {
+            val have = (g[1] - g[0]) * win
+            val m = assigned[g]
+            if (m != null) {
+                val extra = (sr * m * scale / 1000f).toInt() - have
+                if (extra > sr / 50) ops.add(intArrayOf(((g[0] + g[1]) / 2) * win, 0, extra))
+            } else if (have > sr * 90 / 1000) {
+                val start = g[0] * win + keep / 2
+                ops.add(intArrayOf(start, have - keep, 0))
+            }
+        }
+        if (ops.isEmpty()) return x
+        ops.sortBy { it[0] }
+        var total2 = 0
+        for (o in ops) total2 += o[2] - o[1]
+        val out = FloatArray(x.size + total2)
         var src = 0
         var dst = 0
-        for ((pos, extra) in inserts) {
-            val len = pos - src
+        for (o in ops) {
+            val len = o[0] - src
+            if (len < 0) continue
             System.arraycopy(x, src, out, dst, len)
-            dst += len + extra
-            src = pos
+            dst += len + o[2]
+            src = o[0] + o[1]
         }
         System.arraycopy(x, src, out, dst, x.size - src)
         return out
