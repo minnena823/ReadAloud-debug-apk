@@ -117,3 +117,32 @@ object PauseFix {
         return out
     }
 }
+
+
+object ZhGuard {
+    private var words: HashSet<String>? = null
+    private var path = ""
+
+    fun ok(dir: java.io.File, text: String): Boolean {
+        val f = java.io.File(dir, "lexicon.txt")
+        if (!f.exists()) return text.any { it in '\u4e00'..'\u9fff' }
+        if (words == null || path != f.path) {
+            val set = HashSet<String>()
+            try {
+                f.useLines { lines ->
+                    for (l in lines) {
+                        val w = l.substringBefore(' ').trim()
+                        if (w.isNotEmpty()) set.add(w)
+                    }
+                }
+            } catch (e: Throwable) {
+            }
+            words = set
+            path = f.path
+        }
+        val w = words ?: return true
+        if (w.isEmpty()) return true
+        for (ch in text) if (w.contains(ch.toString())) return true
+        return false
+    }
+}

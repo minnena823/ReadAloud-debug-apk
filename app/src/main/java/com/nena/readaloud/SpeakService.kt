@@ -845,6 +845,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                     }
                     val st = Sent.text(txt, rs[s]).trim()
                     if (Sent.speakable(st)) {
+                        if (kind == 1 && !ZhGuard.ok(java.io.File(filesDir, "voices/" + voice.id), st)) {
+                            s++
+                            continue
+                        }
                         val synth = when (kind) {
                             2 -> Sent.softEnd(st)
                             else -> st

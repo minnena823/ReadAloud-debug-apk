@@ -366,7 +366,7 @@ class ComicActivity : AppCompatActivity() {
                 updatePage()
             }
         })
-        val want = intent.getIntExtra("page", -1)
+        val want = if (savedInstanceState != null) savedInstanceState.getInt("pg", -1) else intent.getIntExtra("page", -1)
         val start = (if (want >= 0) want else b.chapter).coerceIn(0, maxOf(0, names.size - 1))
         applyMode(start)
         val z0 = s.getFloat("zoom", gsp().getFloat("defZoom", 1f))
@@ -1172,14 +1172,16 @@ class ComicActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        screenW = resources.displayMetrics.widthPixels
-        val p = currentPage()
-        zoom.tx = 0f
-        zoom.ty = 0f
-        zoom.post {
-            zoom.applyLayout()
-            applyMode(p)
+        recreate()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        try {
+            outState.putInt("pg", currentPage())
+            Store.save()
+        } catch (e: Throwable) {
         }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onBackPressed() {
