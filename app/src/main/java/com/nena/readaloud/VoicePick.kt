@@ -150,7 +150,7 @@ object VoicePick {
                 val v = View(ctx)
                 val on = i <= sel
                 v.background = android.graphics.drawable.GradientDrawable().also {
-                    it.cornerRadius = ctx.dp(6).toFloat()
+                    it.cornerRadius = ctx.dp(5).toFloat()
                     it.setColor(if (on) accent else 0xFFFFFFFF.toInt())
                     it.setStroke(ctx.dp(2), accent)
                 }
@@ -158,7 +158,7 @@ object VoicePick {
                     Voices.setPauseScale(ctx, pauseVals[i])
                     render()
                 }
-                area.addView(v, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)).also { it.rightMargin = ctx.dp(10) })
+                area.addView(v, LinearLayout.LayoutParams(ctx.dp(26), ctx.dp(26)).also { it.rightMargin = ctx.dp(8) })
             }
             cap.text = pauseNames[sel]
         }

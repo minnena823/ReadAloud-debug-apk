@@ -233,7 +233,7 @@ class VoiceActivity : AppCompatActivity() {
         }
 
         box.addView(section("音库管理"))
-        box.addView(link("＋ 添加在线音库(Azure / OpenAI 兼容)") { onlineDialog() })
+        box.addView(link("＋ 添加在线音库") { onlineDialog() })
         for (m in Voices.list) {
             if (k !in m.langs) continue
             val inst = Voices.installed(this, m)
@@ -434,12 +434,14 @@ class VoiceActivity : AppCompatActivity() {
     }
 
     private fun onlineDialog() {
-        val kinds = arrayOf("azure", "openai", "volc", "voicevox", "vitsapi", "sovits")
+        val kinds = arrayOf("edge", "bcut", "azure", "openai", "volc", "voicevox", "vitsapi", "sovits")
         val names = arrayOf(
-            "Azure 语音服务(有每月免费额度)",
-            "OpenAI 兼容接口(OpenAI 或自建服务)",
-            "火山引擎 / 豆包语音(官方接口,需要账号)",
-            "VOICEVOX(自己电脑或服务器上运行的引擎,日语)",
+            "Edge TTS",
+            "必剪 BCUT TTS",
+            "Azure 语音服务",
+            "OpenAI 兼容接口",
+            "火山引擎",
+            "VOICEVOX",
             "vits-simple-api(自建服务,可接 VITS / Bert-VITS2 / GPT-SoVITS)",
             "GPT-SoVITS 接口(自建服务,api_v2)"
         )
@@ -458,6 +460,8 @@ class VoiceActivity : AppCompatActivity() {
             else -> "en-US-JennyNeural"
         }
         val title = when (kind) {
+            "edge" -> "Edge TTS"
+            "bcut" -> "必剪 BCUT"
             "azure" -> "Azure"
             "openai" -> "在线"
             "volc" -> "火山引擎"
@@ -465,7 +469,14 @@ class VoiceActivity : AppCompatActivity() {
             "vitsapi" -> "vits-simple-api"
             else -> "GPT-SoVITS"
         }
+        val edgeVoice = when (k) {
+            "ja" -> "ja-JP-NanamiNeural"
+            "zh" -> "zh-CN-XiaoxiaoNeural"
+            else -> "en-US-JennyNeural"
+        }
         val fields = when (kind) {
+            "edge" -> listOf(Fld("voice", "声音名", edgeVoice))
+            "bcut" -> listOf(Fld("voice", "声音(留空自动选择)", ""))
             "azure" -> listOf(Fld("endpoint", "区域(如 japaneast、eastasia)", "japaneast", true), Fld("key", "密钥", "", true), Fld("voice", "声音名", azVoice))
             "openai" -> listOf(Fld("endpoint", "接口地址", "https://api.openai.com/v1", true), Fld("key", "密钥", "", true), Fld("model", "模型", "tts-1"), Fld("voice", "声音名", "alloy"))
             "volc" -> listOf(Fld("endpoint", "AppID", "", true), Fld("key", "Access Token", "", true), Fld("model", "业务集群", "volcano_tts"), Fld("voice", "音色(voice_type)", "BV001_streaming"))

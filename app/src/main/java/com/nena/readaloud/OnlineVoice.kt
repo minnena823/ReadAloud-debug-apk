@@ -113,6 +113,8 @@ class OnlineVoice(override val id: String, private val cfg: org.json.JSONObject)
         val voice = cfg.optString("voice")
         val base = cfg.optString("endpoint").trim().trimEnd('/')
         when (kind) {
+            "edge" -> return EdgeTts.synth(text, voice.ifBlank { "zh-CN-XiaoxiaoNeural" }, speed)
+            "bcut" -> return BcutTts.synth(text, voice)
             "voicevox" -> {
                 val sp = voice.trim().toIntOrNull() ?: 1
                 val q = http(base + "/audio_query?text=" + enc(text) + "&speaker=" + sp, "POST", emptyMap(), ByteArray(0))

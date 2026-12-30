@@ -432,6 +432,8 @@ object Voices {
             val o = a.getJSONObject(i)
             val kind = when (o.optString("kind")) {
                 "azure" -> "Azure 语音服务"
+                "edge" -> "Edge TTS"
+                "bcut" -> "必剪 BCUT TTS"
                 "volc" -> "火山引擎"
                 "voicevox" -> "VOICEVOX"
                 "vitsapi" -> "vits-simple-api"

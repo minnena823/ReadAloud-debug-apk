@@ -71,6 +71,8 @@ class MainActivity : AppCompatActivity() {
     private var markColor = -1
     private var chBtns: List<ImageView> = emptyList()
     private var thoughtCat = 0
+    private var favCat = 0
+    private var thoughtSort = 0
 
     private fun isComicMark(mk: Bookmark): Boolean = Store.books.firstOrNull { it.id == mk.bookId }?.type == "comic"
 
@@ -254,9 +256,9 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "没有找到图片(支持 jpg/png/webp/gif)", Toast.LENGTH_LONG).show()
             return
         }
-        val fmts = arrayOf("漫画包(推荐,直接阅读)", "PDF(另存一份到 下载/书叶集)", "EPUB(另存一份到 下载/书叶集)")
+        val fmts = arrayOf("漫画", "PDF", "EPUB")
         input("书名(共 " + imgs.size + " 张图片)", "新漫画") { title ->
-            AlertDialog.Builder(this).setTitle("生成格式").setItems(fmts) { _, w ->
+            AlertDialog.Builder(this).setTitle("格式").setItems(fmts) { _, w ->
                 Toast.makeText(this, "正在生成,图片多时需要一会儿…", Toast.LENGTH_LONG).show()
                 val folderId = if (page == 0) openFolder?.id else null
                 Thread {
@@ -296,6 +298,7 @@ class MainActivity : AppCompatActivity() {
         override fun getItemCount(): Int = data.size
 
         override fun onBindViewHolder(h: VH, position: Int) {
+            h.card.visibility = View.VISIBLE
             val r = data[position]
             val grid = getItemViewType(position) == 1
             val ctx = h.itemView.context
@@ -375,10 +378,11 @@ class MainActivity : AppCompatActivity() {
                     val thought = r.mark.color == THOUGHT_COLOR
                     h.tile.visibility = View.GONE
                     if (thought) {
-                        h.card.background = Pal.round(THOUGHT_BG, ctx.dp(4).toFloat())
+                        h.card.visibility = View.GONE
                         h.title.text = r.mark.memo
-                        h.sub.text = QuoteUtil.quoteOnly(ctx, r.mark.note + " · " + (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章"))
+                        h.sub.text = QuoteUtil.quoteThen(ctx, r.mark.note, (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章"))
                     } else {
+                        h.card.visibility = View.VISIBLE
                         val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
                         h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
                         h.title.text = r.mark.note
@@ -386,11 +390,26 @@ class MainActivity : AppCompatActivity() {
                     }
                     h.more.setColorFilter(Pal.sub)
                     h.more.setOnClickListener {
-                        confirm(if (thought) "删除这个想法?" else "删除这个书签?") {
-                            Store.bookmarks.removeAll { it.id == r.mark.id }
-                            Store.save()
-                            rebuild()
+                        val del = {
+                            confirm(if (thought) "删除这个想法?" else "删除这个书签?") {
+                                Store.bookmarks.removeAll { it.id == r.mark.id }
+                                Store.save()
+                                rebuild()
+                            }
                         }
+                        if (thought) {
+                            AlertDialog.Builder(this@MainActivity).setItems(arrayOf("修改", "删除")) { _, w ->
+                                if (w == 0) {
+                                    Dialogs.input(this@MainActivity, "修改想法", r.mark.memo, "想法内容") { t ->
+                                        if (t.isNotBlank()) {
+                                            r.mark.memo = t.trim()
+                                            Store.save()
+                                            rebuild()
+                                        }
+                                    }
+                                } else del()
+                            }.show()
+                        } else del()
                     }
                     h.itemView.setOnClickListener {
                         val b = r.book
@@ -1205,7 +1224,7 @@ class MainActivity : AppCompatActivity() {
         modeRow.visibility = if (markSearch) View.GONE else View.VISIBLE
         searchRow.hint = if (markSearch) "搜索内容或书名" else "输入关键词"
         subTabs.visibility = if (page == 1 && !detail) View.VISIBLE else View.GONE
-        markRow.visibility = if (page == 1 && (sub == 2 || sub == 3)) View.VISIBLE else View.GONE
+        markRow.visibility = if (page == 1 && (sub == 1 || sub == 2 || sub == 3)) View.VISIBLE else View.GONE
         chips.visibility = if (page == 0 && !editMode) View.VISIBLE else View.GONE
         val showList = page == 0 || (page == 1 && sub > 0)
         list.visibility = if (showList) View.VISIBLE else View.GONE
@@ -1232,8 +1251,8 @@ class MainActivity : AppCompatActivity() {
             pm.menu.add(0, 1, 0, "切换视图")
             pm.menu.add(0, 2, 1, "导入文件")
             pm.menu.add(0, 3, 2, "扫描文件夹")
-            pm.menu.add(0, 6, 3, "图片转格式导入")
-            pm.menu.add(0, 7, 4, "图片文件夹转格式导入")
+            pm.menu.add(0, 6, 3, "多选图片导入")
+            pm.menu.add(0, 7, 4, "图片文件夹导入")
             pm.menu.add(0, 4, 5, "新建文件夹")
         } else {
             pm.menu.add(0, 5, 0, "新建书单")
@@ -1397,7 +1416,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            1 -> for (b in sorted(Store.books.filter { it.favorite && matchSearch(it) })) rows.add(Row.B(b))
+            1 -> {
+                markRow.removeAllViews()
+                markRow.addView(markChip("全部", favCat == 0) { favCat = 0; rebuild() })
+                markRow.addView(markChip("书籍", favCat == 1) { favCat = 1; rebuild() })
+                markRow.addView(markChip("漫画", favCat == 2) { favCat = 2; rebuild() })
+                for (b in sorted(Store.books.filter {
+                    it.favorite && matchSearch(it) && (favCat == 0 || (favCat == 1 && it.type != "comic") || (favCat == 2 && it.type == "comic"))
+                })) rows.add(Row.B(b))
+            }
             2 -> {
                 markRow.removeAllViews()
                 markRow.addView(markFilterRow(), LinearLayout.LayoutParams(-1, -2))
@@ -1412,8 +1439,25 @@ class MainActivity : AppCompatActivity() {
                 markRow.addView(markChip("全部", thoughtCat == 0) { thoughtCat = 0; rebuild() })
                 markRow.addView(markChip("文本", thoughtCat == 1) { thoughtCat = 1; rebuild() })
                 markRow.addView(markChip("漫画", thoughtCat == 2) { thoughtCat = 2; rebuild() })
+                markRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                val sortChip = markChip(if (thoughtSort == 0) "排序:时间 ▾" else "排序:书名 ▾", false) {
+                    AlertDialog.Builder(this).setTitle("想法排序").setSingleChoiceItems(arrayOf("按时间(新到旧)", "按书名"), thoughtSort) { d, w ->
+                        thoughtSort = w
+                        d.dismiss()
+                        rebuild()
+                    }.show()
+                }
+                sortChip.setTextColor(0xFFE08A00.toInt())
+                markRow.addView(sortChip)
                 for (m in Store.bookmarks.filter { it.color == THOUGHT_COLOR && markMatch(it) && thoughtCatMatch(it) }
-                    .sortedByDescending { it.time }) {
+                    .let { l ->
+                        if (thoughtSort == 1) l.sortedWith { a, b ->
+                            collator.compare(
+                                Store.books.firstOrNull { it.id == a.bookId }?.title ?: "",
+                                Store.books.firstOrNull { it.id == b.bookId }?.title ?: ""
+                            )
+                        } else l.sortedByDescending { it.time }
+                    }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }
             }

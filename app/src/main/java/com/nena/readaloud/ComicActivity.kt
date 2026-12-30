@@ -979,6 +979,13 @@ class ComicActivity : AppCompatActivity() {
         col.addView(rot)
         sw.setPadding(0, dp(10), 0, dp(10))
         col.addView(sw)
+        val exp = TextView(this)
+        exp.text = "导出当前图片"
+        exp.textSize = 15f
+        exp.setTextColor(Pal.accent)
+        exp.setPadding(0, dp(14), 0, dp(8))
+        exp.setOnClickListener { exportDialog() }
+        col.addView(exp)
         return sv
     }
 
@@ -1064,6 +1071,57 @@ class ComicActivity : AppCompatActivity() {
             true
         }
         return lv
+    }
+
+    private fun exportDialog() {
+        val checks = booleanArrayOf(true, false)
+        AlertDialog.Builder(this).setTitle("导出当前图片")
+            .setMultiChoiceItems(arrayOf("导出原图", "导出当前显示(含跨页)"), checks) { _, i, on -> checks[i] = on }
+            .setPositiveButton("导出") { _, _ ->
+                if (!checks[0] && !checks[1]) Toast.makeText(this, "请至少勾选一项", Toast.LENGTH_SHORT).show()
+                else doExport(checks[0], checks[1])
+            }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun doExport(orig: Boolean, shown: Boolean) {
+        val p = currentPage()
+        val pos = currentPos()
+        val pages = if (spreadOn) listOf(p, p + 1).filter { it < names.size } else listOf(p)
+        val base = (book?.title ?: "漫画").replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var n = 0
+            try {
+                if (orig) {
+                    for (pg in pages) {
+                        val e = zip?.getEntry(names[pg]) ?: continue
+                        val bytes = zip!!.getInputStream(e).use { it.readBytes() }
+                        val ext = names[pg].substringAfterLast('.').lowercase()
+                        val mime = when (ext) {
+                            "png" -> "image/png"
+                            "webp" -> "image/webp"
+                            "gif" -> "image/gif"
+                            else -> "image/jpeg"
+                        }
+                        val label = pageLabel(pg).replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        if (Exporter.saveFile(this, base + "_" + (pg + 1) + "_" + label + "." + ext, mime, bytes) != null) n++
+                    }
+                }
+                if (shown) {
+                    val bmp = if (spreadOn) composeSpread(pos) else decode(p)
+                    if (bmp != null) {
+                        val bo = java.io.ByteArrayOutputStream()
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, bo)
+                        if (Exporter.saveFile(this, base + "_当前显示_" + (p + 1) + ".jpg", "image/jpeg", bo.toByteArray()) != null) n++
+                    }
+                }
+            } catch (e: Throwable) {
+            }
+            runOnUiThread {
+                Toast.makeText(this, if (n > 0) "已导出 $n 张图片到 下载/书叶集" else "导出失败", Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     private fun cachedDecode(i: Int): Bitmap? {

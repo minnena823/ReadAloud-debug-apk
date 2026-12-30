@@ -206,17 +206,15 @@ object SettingsUi {
     private fun sleepBlock(act: AppCompatActivity): LinearLayout {
         val box = LinearLayout(act)
         box.orientation = LinearLayout.VERTICAL
-        val title = label(act, "定时关闭", 13f, Pal.sub)
-        title.setPadding(0, act.dp(14), 0, act.dp(8))
-        box.addView(title)
-        val area = LinearLayout(act)
-        area.orientation = LinearLayout.VERTICAL
-        box.addView(area)
-        val cap = label(act, "", 12f, Pal.sub)
-        cap.setPadding(0, 0, 0, act.dp(4))
-        box.addView(cap)
-        val names = arrayOf("不开启", "播完本章", "10 分钟", "20 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟", "自定义")
+        box.setPadding(0, act.dp(16), 0, act.dp(2))
+        val names = arrayOf("不开启", "播完本章", "10 分钟", "20 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟", "自定义时长…")
         val mins = intArrayOf(0, -1, 10, 20, 30, 45, 60, 90, -2)
+        val btn = TextView(act)
+        btn.textSize = 14f
+        btn.setTextColor(Pal.text)
+        btn.setPadding(act.dp(16), act.dp(10), act.dp(16), act.dp(10))
+        btn.background = Pal.round(Pal.card, act.dp(16).toFloat())
+        box.addView(btn, LinearLayout.LayoutParams(-2, -2))
         fun sel(): Int {
             val s = SpeakService.instance ?: return 0
             if (s.sleepChapter >= 0) return 1
@@ -226,51 +224,39 @@ object SettingsUi {
             }
             return 0
         }
-        fun render() {
-            area.removeAllViews()
-            val cur = sel()
+        fun refresh() {
             val s = SpeakService.instance
-            cap.text = if (s != null && s.sleepEndAt > 0L) "还剩约 " + maxOf(1L, (s.sleepEndAt - android.os.SystemClock.elapsedRealtime()) / 60000L) + " 分钟后暂停" else if (cur == 1) "本章播完后暂停" else ""
-            for (start in names.indices step 3) {
-                val line = LinearLayout(act)
-                for (i in start until minOf(start + 3, names.size)) {
-                    val c = pill(act, names[i], cur == i) {
-                        val svc = SpeakService.instance
-                        if (svc == null) {
-                            Toast.makeText(act, "请先开始朗读再设置定时", Toast.LENGTH_SHORT).show()
-                        } else when (mins[i]) {
-                            0 -> {
-                                svc.cancelSleep()
-                                render()
-                            }
-                            -1 -> {
-                                svc.setSleepChapterEnd()
-                                render()
-                            }
-                            -2 -> Dialogs.input(act, "自定义时长(分钟)", "", "1 到 600") { t ->
-                                val n = t.trim().toIntOrNull()
-                                if (n != null && n in 1..600) {
-                                    svc.setSleepMinutes(n)
-                                    render()
-                                } else Toast.makeText(act, "请输入 1 到 600 之间的分钟数", Toast.LENGTH_SHORT).show()
-                            }
-                            else -> {
-                                svc.setSleepMinutes(mins[i])
-                                render()
-                            }
-                        }
-                    }
-                    c.maxLines = 1
-                    c.ellipsize = null
-                    val lp = LinearLayout.LayoutParams(0, -2, 1f)
-                    lp.rightMargin = act.dp(8)
-                    lp.bottomMargin = act.dp(8)
-                    line.addView(c, lp)
-                }
-                area.addView(line, LinearLayout.LayoutParams(-1, -2))
-            }
+            val cur = sel()
+            var t = names[cur].removeSuffix("…")
+            if (s != null && s.sleepEndAt > 0L) t = (if (cur == 8) s.sleepMinutes.toString() + " 分钟" else t) + "(剩约 " + maxOf(1L, (s.sleepEndAt - android.os.SystemClock.elapsedRealtime()) / 60000L) + " 分钟)"
+            btn.text = "定时关闭:" + t + "  ▾"
         }
-        render()
+        btn.setOnClickListener {
+            val pm = android.widget.PopupMenu(act, btn)
+            for (i in names.indices) pm.menu.add(0, i, i, names[i])
+            pm.setOnMenuItemClickListener { item ->
+                val svc = SpeakService.instance
+                val i = item.itemId
+                if (svc == null) {
+                    Toast.makeText(act, "请先开始朗读再设置定时", Toast.LENGTH_SHORT).show()
+                } else when (mins[i]) {
+                    0 -> svc.cancelSleep()
+                    -1 -> svc.setSleepChapterEnd()
+                    -2 -> Dialogs.input(act, "自定义时长(分钟)", "", "1 到 600") { t ->
+                        val n = t.trim().toIntOrNull()
+                        if (n != null && n in 1..600) {
+                            svc.setSleepMinutes(n)
+                            refresh()
+                        } else Toast.makeText(act, "请输入 1 到 600 之间的分钟数", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> svc.setSleepMinutes(mins[i])
+                }
+                refresh()
+                true
+            }
+            pm.show()
+        }
+        refresh()
         return box
     }
 

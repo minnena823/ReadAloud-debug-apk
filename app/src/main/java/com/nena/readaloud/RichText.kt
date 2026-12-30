@@ -461,6 +461,11 @@ object EpubStyles {
                     }
                     val (plain, spans) = RichText.htmlToRich(html, classes)
                     if (plain == paras) res = spans
+                    else {
+                        val al = align(paras, plain, spans)
+                        res = al
+                        if (al == null || al.all { it.isEmpty() }) diag(book, ch, paras, plain)
+                    }
                 }
             }
         } catch (e: Throwable) {
@@ -471,5 +476,69 @@ object EpubStyles {
             cache[key] = res
         }
         return res
+    }
+
+    private val reported = HashSet<String>()
+
+    private fun diag(book: Book, ch: Int, paras: List<String>, plain: List<String>) {
+        try {
+            val key = book.id
+            synchronized(reported) {
+                if (!reported.add(key)) return
+            }
+            var k = 0
+            while (k < paras.size && k < plain.size && paras[k] == plain[k]) k++
+            val a = paras.getOrNull(k)?.take(40) ?: "(无)"
+            val b = plain.getOrNull(k)?.take(40) ?: "(无)"
+            Voices.appCtx?.let {
+                Voices.recordError(it, "文字样式没有匹配上", "书:" + book.title + " 章:" + ch + "\n阅读段落数 " + paras.size + ",样式解析段落数 " + plain.size + "\n第 " + k + " 段 阅读:" + a + "\n第 " + k + " 段 样式:" + b)
+            }
+        } catch (e: Throwable) {
+        }
+    }
+
+    private fun nonWs(s: String): List<Int> {
+        val out = ArrayList<Int>()
+        for (i in s.indices) if (!s[i].isWhitespace() && s[i] != '\u3000' && s[i] != '\u00A0') out.add(i)
+        return out
+    }
+
+    private fun align(paras: List<String>, plain: List<String>, spans: List<List<IntArray>>): List<List<IntArray>>? {
+        val out = ArrayList<List<IntArray>>()
+        var ptr = 0
+        var hit = 0
+        for (q in paras) {
+            val qn = nonWs(q)
+            val qs = String(CharArray(qn.size) { q[qn[it]] })
+            var found = -1
+            var j = ptr
+            while (j < plain.size && j < ptr + 6) {
+                val pn = nonWs(plain[j])
+                if (pn.size == qn.size && String(CharArray(pn.size) { plain[j][pn[it]] }) == qs) {
+                    found = j
+                    break
+                }
+                j++
+            }
+            if (found < 0) {
+                out.add(emptyList())
+                continue
+            }
+            val pn = nonWs(plain[found])
+            val map = HashMap<Int, Int>()
+            for (t in pn.indices) map[pn[t]] = qn[t]
+            val res = ArrayList<IntArray>()
+            for (sp in spans[found]) {
+                var s = sp[0]
+                while (s < sp[1] && !map.containsKey(s)) s++
+                var e = sp[1] - 1
+                while (e >= s && !map.containsKey(e)) e--
+                if (e >= s) res.add(intArrayOf(map[s]!!, map[e]!! + 1, sp[2]))
+            }
+            out.add(res)
+            ptr = found + 1
+            hit++
+        }
+        return if (hit == 0) null else out
     }
 }
