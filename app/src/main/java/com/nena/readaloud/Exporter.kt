@@ -68,7 +68,7 @@ object Exporter {
             nav.append("<li><a href=\"$id.xhtml\">${esc(c.first)}</a></li>")
             val body = StringBuilder()
             if (o.chapterTitle) body.append("<h1>").append(esc(c.first)).append("</h1>")
-            for (p in c.second) body.append("<p>").append(RichText.toHtml(p)).append("</p>")
+            for (p in c.second) body.append(if (RichText.centered(p)) "<p style=\"text-align:center;text-indent:0\">" else "<p>").append(RichText.toHtml(p)).append("</p>")
             add(
                 "OEBPS/$id.xhtml",
                 ("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/><link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/><title>" +

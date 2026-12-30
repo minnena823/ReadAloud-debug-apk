@@ -214,6 +214,12 @@ object SettingsUi {
         btn.setTextColor(Pal.text)
         btn.setPadding(act.dp(16), act.dp(10), act.dp(16), act.dp(10))
         btn.background = Pal.round(Pal.card, act.dp(16).toFloat())
+        val cap = TextView(act)
+        cap.text = "定时关闭"
+        cap.textSize = 13f
+        cap.setTextColor(Pal.sub)
+        cap.setPadding(0, 0, 0, act.dp(6))
+        box.addView(cap)
         box.addView(btn, LinearLayout.LayoutParams(-2, -2))
         fun sel(): Int {
             val s = SpeakService.instance ?: return 0
@@ -229,7 +235,7 @@ object SettingsUi {
             val cur = sel()
             var t = names[cur].removeSuffix("…")
             if (s != null && s.sleepEndAt > 0L) t = (if (cur == 8) s.sleepMinutes.toString() + " 分钟" else t) + "(剩约 " + maxOf(1L, (s.sleepEndAt - android.os.SystemClock.elapsedRealtime()) / 60000L) + " 分钟)"
-            btn.text = "定时关闭:" + t + "  ▾"
+            btn.text = t + "  ▾"
         }
         btn.setOnClickListener {
             val pm = android.widget.PopupMenu(act, btn)

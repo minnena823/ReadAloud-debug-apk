@@ -14,6 +14,10 @@ object RichText {
     const val S_OFF = '\uE007'
     const val C_ON = '\uE008'
     const val C_OFF = '\uE009'
+    const val CA_ON = '\uE00A'
+    const val CA_OFF = '\uE00B'
+    const val L_ON = '\uE00C'
+    const val L_OFF = '\uE00D'
     const val H_BASE = '\uE010'
     const val H_OFF = '\uE01F'
 
@@ -27,8 +31,10 @@ object RichText {
         var s = 0
         var c = 0
         var h = 0
+        var ca = 0
+        var lk = 0
         fun flags(): Int = (if (b > 0) 1 else 0) or (if (i > 0) 2 else 0) or (if (u > 0) 4 else 0) or
-            (if (s > 0) 8 else 0) or (if (c > 0) 16 else 0) or (h shl 8)
+            (if (s > 0) 8 else 0) or (if (c > 0) 16 else 0) or (if (ca > 0) 32 else 0) or (if (lk > 0) 64 else 0) or (h shl 8)
 
         fun apply(m: Char) {
             when (m) {
@@ -42,6 +48,10 @@ object RichText {
                 S_OFF -> if (s > 0) s--
                 C_ON -> c++
                 C_OFF -> if (c > 0) c--
+                CA_ON -> ca++
+                CA_OFF -> if (ca > 0) ca--
+                L_ON -> lk++
+                L_OFF -> if (lk > 0) lk--
                 H_OFF -> h = 0
                 else -> if (m in '\uE011'..'\uE016') h = m - H_BASE
             }
@@ -109,6 +119,14 @@ object RichText {
             on.append(C_ON)
             off.insert(0, C_OFF)
         }
+        if (f and 32 != 0) {
+            on.append(CA_ON)
+            off.insert(0, CA_OFF)
+        }
+        if (f and 64 != 0) {
+            on.append(L_ON)
+            off.insert(0, L_OFF)
+        }
         val lvl = (f shr 8) and 7
         if (lvl in 1..6) {
             on.append(H_BASE + lvl)
@@ -167,13 +185,15 @@ object RichText {
             }
             if (f and 16 != 0) s = "<code>$s</code>"
             if (f and 8 != 0) s = "<s>$s</s>"
-            if (f and 4 != 0) s = "<u>$s</u>"
+            if (f and 4 != 0 || f and 64 != 0) s = "<u>$s</u>"
             if (f and 2 != 0) s = "<i>$s</i>"
             if (f and 1 != 0) s = "<b>$s</b>"
             sb.append(s)
         }
         return sb.toString()
     }
+
+    fun centered(marked: String): Boolean = marked.indexOf(CA_ON) >= 0
 
     fun toMd(marked: String): String {
         val sb = StringBuilder()
@@ -257,6 +277,7 @@ object RichText {
         if (Regex("text-decoration[a-z-]*\\s*:[^;]*underline").containsMatchIn(d)) f = f or 4
         if (Regex("text-decoration[a-z-]*\\s*:[^;]*line-through").containsMatchIn(d)) f = f or 8
         if (Regex("font-family\\s*:[^;]*(monospace|courier|consolas)").containsMatchIn(d)) f = f or 16
+        if (Regex("text-align\\s*:\\s*center").containsMatchIn(d)) f = f or 32
         val m = Regex("font-size\\s*:\\s*([0-9.]+)\\s*(em|%)").find(d)
         if (m != null) {
             var v = m.groupValues[1].toFloatOrNull() ?: 1f
@@ -287,13 +308,15 @@ object RichText {
             val f = cssFlags(decl)
             if (f == 0) continue
             for (part in sel.split(',')) {
-                val p = part.trim()
-                val dot = p.lastIndexOf('.')
-                if (dot < 0) continue
-                val name = p.substring(dot + 1).trim()
-                val tag = p.substring(0, dot)
-                if (name.isNotEmpty() && name.all { it.isLetterOrDigit() || it == '_' || it == '-' } && tag.all { it.isLetterOrDigit() }) {
-                    out[name] = (out[name] ?: 0) or f
+                val last = part.trim().split(Regex("[\\s>+~]+")).lastOrNull() ?: continue
+                if (last.isEmpty() || last.contains(':') || last.contains('[') || last.contains('#') || last.contains('*')) continue
+                val bits = last.split('.')
+                val tag = bits[0]
+                val cls = bits.drop(1).filter { c -> c.isNotEmpty() && c.all { it.isLetterOrDigit() || it == '_' || it == '-' } }
+                if (cls.isNotEmpty()) {
+                    for (c in cls) out[c] = (out[c] ?: 0) or f
+                } else if (tag.isNotEmpty() && tag.all { it.isLetterOrDigit() }) {
+                    out["t:" + tag.lowercase()] = (out["t:" + tag.lowercase()] ?: 0) or f
                 }
             }
         }
@@ -303,13 +326,16 @@ object RichText {
     private fun tagFlags(name: String, attrs: String, classes: Map<String, Int>): Int {
         var f = when (name) {
             "b", "strong" -> 1
-            "i", "em", "cite", "dfn", "var", "blockquote" -> 2
+            "i", "em", "cite", "dfn", "var" -> 2
             "u", "ins" -> 4
             "s", "strike", "del" -> 8
             "code", "tt", "kbd", "samp", "pre" -> 16
-            "h1", "h2", "h3", "h4", "h5", "h6" -> 1 or ((name[1] - '0') shl 8)
+            "h1", "h2", "h3" -> 1 or 32 or ((name[1] - '0') shl 8)
+            "h4", "h5", "h6" -> 1 or ((name[1] - '0') shl 8)
+            "a" -> if (attrs.contains("href")) 64 else 0
             else -> 0
         }
+        f = f or (classes["t:" + name] ?: 0)
         if (attrs.isNotEmpty()) {
             Regex("style\\s*=\\s*\"([^\"]*)\"|style\\s*=\\s*'([^']*)'").find(attrs)?.let { f = f or cssFlags(it.groupValues[1] + it.groupValues[2]) }
             Regex("class\\s*=\\s*\"([^\"]*)\"|class\\s*=\\s*'([^']*)'").find(attrs)?.let {
@@ -324,6 +350,8 @@ object RichText {
         val lvl = (f shr 8) and 7
         if (lvl in 1..6) sb.append(H_OFF)
         if (f and 16 != 0) sb.append(C_OFF)
+        if (f and 32 != 0) sb.append(CA_OFF)
+        if (f and 64 != 0) sb.append(L_OFF)
         if (f and 8 != 0) sb.append(S_OFF)
         if (f and 4 != 0) sb.append(U_OFF)
         if (f and 2 != 0) sb.append(I_OFF)
@@ -338,6 +366,8 @@ object RichText {
         if (f and 4 != 0) sb.append(U_ON)
         if (f and 8 != 0) sb.append(S_ON)
         if (f and 16 != 0) sb.append(C_ON)
+        if (f and 32 != 0) sb.append(CA_ON)
+        if (f and 64 != 0) sb.append(L_ON)
         val lvl = (f shr 8) and 7
         if (lvl in 1..6) sb.append(H_BASE + lvl)
         return sb.toString()

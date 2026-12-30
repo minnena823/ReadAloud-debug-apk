@@ -222,7 +222,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         if (bold && ital) b.setSpan(android.text.style.StyleSpan(Typeface.BOLD_ITALIC), a, e, fl)
         else if (bold) b.setSpan(android.text.style.StyleSpan(Typeface.BOLD), a, e, fl)
         else if (ital) b.setSpan(android.text.style.StyleSpan(Typeface.ITALIC), a, e, fl)
-        if (f and 4 != 0) b.setSpan(android.text.style.UnderlineSpan(), a, e, fl)
+        if (f and 4 != 0 || f and 64 != 0) b.setSpan(android.text.style.UnderlineSpan(), a, e, fl)
+        if (f and 64 != 0) b.setSpan(ForegroundColorSpan(if (Prefs.night) 0xFF7AB8FF.toInt() else 0xFF1565C0.toInt()), a, e, fl)
         if (f and 8 != 0) b.setSpan(android.text.style.StrikethroughSpan(), a, e, fl)
         if (f and 16 != 0) {
             b.setSpan(android.text.style.TypefaceSpan("monospace"), a, e, fl)
@@ -246,11 +247,17 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         } else null
         for ((i, p) in pr.withIndex()) {
             ps[i] = plain
-            b.append(ind)
+            val spl = st?.getOrNull(i)
+            var cl = 0
+            if (spl != null) for (sp in spl) if (sp[2] and 32 != 0) cl += sp[1] - sp[0]
+            val center = cl * 10 >= p.length * 8 && cl > 0
+            val pStart = b.length
+            if (!center) b.append(ind)
             ds[i] = b.length
             b.append(p)
-            st?.getOrNull(i)?.let { for (sp in it) applyRich(b, ds[i], sp) }
+            if (spl != null) for (sp in spl) applyRich(b, ds[i], sp)
             b.append('\n')
+            if (center) b.setSpan(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_CENTER), pStart, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             val gs = b.length
             b.append('\n')
             b.setSpan(RelativeSizeSpan(0.45f), gs, gs + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -844,6 +851,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     private fun applyStyle() {
         val th = Themes.cur()
         txt.typeface = Fonts.typeface(this)
+        txt.breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+        txt.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        if (android.os.Build.VERSION.SDK_INT >= 35) txt.justificationMode = 2
+        else if (android.os.Build.VERSION.SDK_INT >= 26) txt.justificationMode = android.text.Layout.JUSTIFICATION_MODE_INTER_WORD
         txt.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.font.toFloat())
         txt.setLineSpacing(0f, Prefs.lineSp)
         txt.setTextColor(th.fg)

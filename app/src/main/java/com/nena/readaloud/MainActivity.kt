@@ -382,10 +382,12 @@ class MainActivity : AppCompatActivity() {
                         h.title.text = r.mark.memo
                         h.sub.text = QuoteUtil.quoteThen(ctx, r.mark.note, (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章"))
                     } else {
-                        h.card.visibility = View.VISIBLE
+                        h.card.visibility = View.GONE
                         val col = BM.colors[r.mark.color.coerceIn(0, BM.colors.size - 1)]
-                        h.card.background = Pal.round((col and 0x00FFFFFF) or 0x66000000, ctx.dp(4).toFloat())
-                        h.title.text = r.mark.note
+                        val dotText = android.text.SpannableString("● " + r.mark.note)
+                        dotText.setSpan(android.text.style.ForegroundColorSpan(col), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        dotText.setSpan(android.text.style.RelativeSizeSpan(1.3f), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        h.title.text = dotText
                         h.sub.text = (r.book?.title ?: "(已删除的书)") + " · 第" + (r.mark.chapter + 1) + (if (r.book?.type == "comic") "页" else "章")
                     }
                     h.more.setColorFilter(Pal.sub)
@@ -1429,7 +1431,8 @@ class MainActivity : AppCompatActivity() {
                 markRow.removeAllViews()
                 markRow.addView(markFilterRow(), LinearLayout.LayoutParams(-1, -2))
                 for (m in Store.bookmarks.filter {
-                    it.color != THOUGHT_COLOR && catMatch(it) && markMatch(it)
+                    it.color != THOUGHT_COLOR && catMatch(it) && markMatch(it) &&
+                        (markColor < 0 || Store.books.firstOrNull { b -> b.id == it.bookId }?.type != "comic")
                 }.sortedByDescending { it.time }) {
                     rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
                 }

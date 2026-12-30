@@ -43,32 +43,34 @@ class AboutActivity : AppCompatActivity() {
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.gravity = Gravity.CENTER_HORIZONTAL
-        col.setPadding(dp(24), dp(56), dp(24), dp(24))
+        col.gravity = Gravity.CENTER
+        col.setPadding(dp(24), dp(24), dp(24), dp(72))
         val logo = ImageView(this)
         logo.setImageResource(R.drawable.ic_ball)
         logo.scaleType = ImageView.ScaleType.CENTER_INSIDE
-        logo.setPadding(dp(14), dp(14), dp(14), dp(14))
+        logo.setPadding(dp(18), dp(18), dp(18), dp(18))
         logo.background = GradientDrawable().also {
             it.setColor(Color.WHITE)
-            it.cornerRadius = dp(26).toFloat()
-            it.setStroke(dp(1), Pal.line)
+            it.cornerRadius = dp(30).toFloat()
         }
-        col.addView(logo, LinearLayout.LayoutParams(dp(96), dp(96)))
+        logo.elevation = dp(8).toFloat()
+        col.addView(logo, LinearLayout.LayoutParams(dp(104), dp(104)))
         val name = TextView(this)
         name.text = "书叶集"
-        name.textSize = 24f
+        name.textSize = 26f
+        name.gravity = Gravity.CENTER
         name.setTextColor(Pal.text)
         name.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        name.setPadding(0, dp(18), 0, 0)
-        col.addView(name)
+        name.setPadding(0, dp(28), 0, 0)
+        col.addView(name, LinearLayout.LayoutParams(-1, -2))
         val en = TextView(this)
         en.text = "Vleaf"
-        en.textSize = 15f
-        en.letterSpacing = 0.12f
+        en.textSize = 14f
+        en.gravity = Gravity.CENTER
+        en.letterSpacing = 0.2f
         en.setTextColor(Pal.sub)
-        en.setPadding(0, dp(4), 0, 0)
-        col.addView(en)
+        en.setPadding(0, dp(6), 0, 0)
+        col.addView(en, LinearLayout.LayoutParams(-1, -2))
         var ver = "1.0"
         var code = ""
         try {
@@ -79,24 +81,16 @@ class AboutActivity : AppCompatActivity() {
         }
         val v = TextView(this)
         v.text = "版本 " + ver + (if (code.isNotEmpty()) " (" + code + ")" else "")
-        v.textSize = 14f
+        v.textSize = 13f
+        v.gravity = Gravity.CENTER
         v.setTextColor(Pal.sub)
-        v.setPadding(0, dp(18), 0, 0)
-        col.addView(v)
-        val d = TextView(this)
-        d.text = "听书与阅读,在一起"
-        d.textSize = 13f
-        d.setTextColor(Pal.sub)
-        d.setPadding(0, dp(6), 0, 0)
-        col.addView(d)
+        v.setPadding(dp(16), dp(7), dp(16), dp(7))
+        v.background = GradientDrawable().also {
+            it.setColor(Pal.card)
+            it.cornerRadius = dp(20).toFloat()
+        }
+        col.addView(v, LinearLayout.LayoutParams(-2, -2).also { it.topMargin = dp(22) })
         root.addView(col, LinearLayout.LayoutParams(-1, 0, 1f))
-        val foot = TextView(this)
-        foot.text = "Vleaf · 书叶集"
-        foot.textSize = 12f
-        foot.gravity = Gravity.CENTER
-        foot.setTextColor(Pal.sub)
-        foot.setPadding(0, dp(8), 0, dp(28))
-        root.addView(foot, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
     }
 }

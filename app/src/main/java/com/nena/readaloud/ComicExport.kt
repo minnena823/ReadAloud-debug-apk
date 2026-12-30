@@ -93,8 +93,8 @@ object ComicExport {
     }
 
     fun show(act: AppCompatActivity, b: Book) {
-        AlertDialog.Builder(act).setTitle("导出《" + b.title + "》")
-            .setItems(arrayOf("导出 PDF(图片)", "导出 EPUB(图片)", "导出全部图片到文件夹")) { _, w ->
+        AlertDialog.Builder(act).setTitle("导出格式")
+            .setItems(arrayOf("导出 PDF", "导出 EPUB", "导出全部图片到文件夹")) { _, w ->
                 when (w) {
                     0 -> pdf(act, b)
                     1 -> epub(act, b)

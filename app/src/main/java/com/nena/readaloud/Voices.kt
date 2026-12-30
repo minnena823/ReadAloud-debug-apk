@@ -253,12 +253,12 @@ object Voices {
 
     val list: List<VoiceModel>
         get() {
-            val base = baseList + onlineModels()
+            val base = edgeModels() + baseList + onlineModels()
             val o = orderIds()
             if (o.isEmpty()) return base
             return base.withIndex().sortedBy { (i, m) ->
                 val k = o.indexOf(m.id)
-                if (k >= 0) k else 1000 + i
+                if (k >= 0) k else if (m.id.startsWith("online:edge:")) -1000 + i else 1000 + i
             }.map { it.value }
         }
 
@@ -417,7 +417,31 @@ object Voices {
         ctx.getSharedPreferences("voices", Context.MODE_PRIVATE).edit().putString("online", b.toString()).apply()
     }
 
+    private val EDGE = listOf(
+        arrayOf("zh-CN-XiaoxiaoNeural", "Edge 晓晓(女)", "zh"),
+        arrayOf("zh-CN-XiaoyiNeural", "Edge 晓伊(女)", "zh"),
+        arrayOf("zh-CN-YunxiNeural", "Edge 云希(男)", "zh"),
+        arrayOf("zh-CN-YunyangNeural", "Edge 云扬(男)", "zh"),
+        arrayOf("zh-CN-YunjianNeural", "Edge 云健(男)", "zh"),
+        arrayOf("ja-JP-NanamiNeural", "Edge Nanami 七海(女)", "ja"),
+        arrayOf("ja-JP-KeitaNeural", "Edge Keita 圭太(男)", "ja"),
+        arrayOf("en-US-AvaNeural", "Edge Ava(女)", "en"),
+        arrayOf("en-US-EmmaNeural", "Edge Emma(女)", "en"),
+        arrayOf("en-GB-SoniaNeural", "Edge Sonia 英式(女)", "en"),
+        arrayOf("en-US-GuyNeural", "Edge Guy(男)", "en"),
+        arrayOf("en-US-BrianNeural", "Edge Brian(男)", "en"),
+        arrayOf("en-GB-RyanNeural", "Edge Ryan 英式(男)", "en")
+    )
+
+    fun edgeModels(): List<VoiceModel> = EDGE.map {
+        VoiceModel("online:edge:" + it[0], it[1], "online", listOf(it[2]), "在线", "Edge TTS · " + it[0] + "。免密钥,需要联网,朗读的文字会发送给微软。")
+    }
+
     fun onlineConfig(id: String): org.json.JSONObject? {
+        if (id.startsWith("online:edge:")) {
+            val vn = id.removePrefix("online:edge:")
+            return org.json.JSONObject().put("id", id).put("kind", "edge").put("voice", vn).put("lang", vn.substringBefore('-'))
+        }
         val c = appCtx ?: return null
         val a = onlineArr(c)
         for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") == id) return a.getJSONObject(i)

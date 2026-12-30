@@ -118,7 +118,7 @@ object VoicePick {
     }
 
     private val pauseVals = floatArrayOf(0f, 0.6f, 1.0f, 1.4f, 1.8f)
-    private val pauseNames = arrayOf("无额外停顿", "较短", "标准", "较长", "很长")
+    private val pauseNames = arrayOf("无额外", "较短", "标准", "较长", "很长")
 
     fun pauseBlock(ctx: Context, accent: Int, text: Int, sub: Int, card: Int): LinearLayout {
         val box = LinearLayout(ctx)
@@ -135,8 +135,7 @@ object VoicePick {
         val cap = TextView(ctx)
         cap.textSize = 12f
         cap.setTextColor(sub)
-        cap.setPadding(0, ctx.dp(6), 0, ctx.dp(4))
-        box.addView(cap)
+        cap.setPadding(ctx.dp(4), 0, 0, 0)
         fun cur(): Int {
             val c = Voices.pauseScale()
             var best = 2
@@ -160,6 +159,7 @@ object VoicePick {
                 }
                 area.addView(v, LinearLayout.LayoutParams(ctx.dp(26), ctx.dp(26)).also { it.rightMargin = ctx.dp(8) })
             }
+            area.addView(cap)
             cap.text = pauseNames[sel]
         }
         render()
