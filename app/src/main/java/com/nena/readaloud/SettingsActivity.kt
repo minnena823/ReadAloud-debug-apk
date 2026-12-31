@@ -239,7 +239,7 @@ class SettingsActivity : AppCompatActivity() {
         }, {
             Prefs.lineSp = (Prefs.lineSp + 0.1f).coerceAtMost(2.6f)
         }))
-        body.addView(row("更多间距", "›") { SettingsUi.spacing(this) { render() } })
+        body.addView(row("更多间距", "›") { SettingsUi.spacing(this, { render() }) })
         val bg = LinearLayout(this)
         bg.gravity = Gravity.CENTER_VERTICAL
         bg.setPadding(0, dp(14), 0, dp(14))

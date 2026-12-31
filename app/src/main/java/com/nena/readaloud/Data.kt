@@ -334,7 +334,7 @@ object Prefs {
         get() = sp.getInt("padSide", DEF_PAD_SIDE)
         set(v) { sp.edit().putInt("padSide", v).apply() }
     var autoSpeed: Int
-        get() = sp.getInt("autoSpeed", 25)
+        get() = sp.getInt("autoSpeed", 70)
         set(v) { sp.edit().putInt("autoSpeed", v).apply() }
 
     const val DEF_LINE = 1.7f

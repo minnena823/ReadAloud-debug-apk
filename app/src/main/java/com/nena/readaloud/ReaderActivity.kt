@@ -1,5 +1,7 @@
 package com.nena.readaloud
 
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1288,36 +1290,134 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val c = s.content ?: return
         val th = Themes.cur()
         val dlg = BottomSheetDialog(this)
-        val root = sheetRoot(th)
-        sheetTitle(root, th, book.title)
-        val info = TextView(this)
-        info.setTextColor(0xFF888888.toInt())
-        info.textSize = 13f
-        info.setPadding(dp(2), dp(10), dp(2), dp(6))
+        val soft = (th.fg and 0x00FFFFFF) or 0x8C000000.toInt()
+        val faint = (th.fg and 0x00FFFFFF) or 0x14000000
+        val cur = s.chapter.coerceIn(0, maxOf(0, c.count - 1))
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        val bg = GradientDrawable()
+        bg.setColor(th.bg)
+        val r = dp(22).toFloat()
+        bg.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        root.background = bg
+
+        val grip = View(this)
+        grip.background = Pal.round(faint, dp(2).toFloat())
+        root.addView(grip, LinearLayout.LayoutParams(dp(36), dp(4)).also {
+            it.gravity = Gravity.CENTER_HORIZONTAL
+            it.topMargin = dp(10)
+        })
+
+        fun text(t: String, size: Float, color: Int): TextView {
+            val v = TextView(this)
+            v.text = t
+            v.textSize = size
+            v.setTextColor(color)
+            return v
+        }
+        val title = text(book.title, 18f, th.fg)
+        title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        title.maxLines = 2
+        title.ellipsize = android.text.TextUtils.TruncateAt.END
+        title.setPadding(dp(24), dp(16), dp(24), 0)
+        root.addView(title)
+        if (book.author.isNotBlank()) root.addView(text(book.author, 13f, soft).also {
+            it.maxLines = 1
+            it.ellipsize = android.text.TextUtils.TruncateAt.END
+            it.setPadding(dp(24), dp(4), dp(24), 0)
+        })
+
+        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        bar.max = maxOf(1, c.count)
+        bar.progress = cur + 1
+        bar.progressTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        bar.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(soft)
+        root.addView(bar, LinearLayout.LayoutParams(-1, dp(3)).also {
+            it.setMargins(dp(24), dp(16), dp(24), 0)
+        })
+
+        val info = LinearLayout(this)
+        info.gravity = Gravity.CENTER_VERTICAL
+        info.setPadding(dp(24), dp(2), dp(14), dp(2))
+        info.addView(text("第 " + (cur + 1) + " 章 · 共 " + c.count + " 章", 12.5f, soft), LinearLayout.LayoutParams(0, -2, 1f))
+        fun chip(t: String): TextView = text(t, 13f, Pal.accent).also {
+            it.setPadding(dp(10), dp(10), dp(10), dp(10))
+            info.addView(it)
+        }
+        val here = chip("定位当前")
+        val sort = chip("正序 ↓")
         root.addView(info)
+        root.addView(View(this).also { it.setBackgroundColor(faint) }, LinearLayout.LayoutParams(-1, maxOf(1, dp(1) / 2)))
+
+        var desc = false
+        fun chapterAt(pos: Int) = if (desc) c.count - 1 - pos else pos
+        val adapter = object : BaseAdapter() {
+            override fun getCount(): Int = c.count
+            override fun getItem(p: Int): Any = chapterAt(p)
+            override fun getItemId(p: Int): Long = chapterAt(p).toLong()
+            override fun getView(p: Int, v: View?, parent: ViewGroup?): View {
+                val row = (v as? LinearLayout) ?: LinearLayout(this@ReaderActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(52)
+                    addView(View(context), LinearLayout.LayoutParams(dp(3), dp(18)))
+                    addView(TextView(context).apply {
+                        textSize = 15f
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(dp(17), dp(13), dp(12), dp(13))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(TextView(context).apply {
+                        textSize = 11f
+                        setPadding(0, 0, dp(24), 0)
+                    })
+                }
+                val i = chapterAt(p)
+                val on = i == cur
+                val mark = row.getChildAt(0)
+                mark.background = Pal.round(Pal.accent, dp(2).toFloat())
+                mark.visibility = if (on) View.VISIBLE else View.INVISIBLE
+                (row.getChildAt(1) as TextView).apply {
+                    text = c.titles[i].trim()
+                    // 读过的章节淡一些
+                    setTextColor(if (on) Pal.accent else if (i < cur) soft else th.fg)
+                    typeface = Typeface.create(if (on) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                }
+                (row.getChildAt(2) as TextView).apply {
+                    text = if (on) "正在读" else ""
+                    setTextColor(Pal.accent)
+                }
+                row.setBackgroundColor(if (on) (Pal.accent and 0x00FFFFFF) or 0x14000000 else 0)
+                return row
+            }
+        }
         val lv = ListView(this)
         lv.isFastScrollEnabled = true
-        lv.divider = null
-        lv.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.6f).toInt())
-        root.addView(lv)
-        var desc = false
-        fun fill() {
-            info.text = "共" + c.count + "章 · " + (if (desc) "倒序(点击切换)" else "正序(点击切换)")
-            info.setOnClickListener {
-                desc = !desc
-                fill()
-            }
-            val order = if (desc) (c.count - 1 downTo 0).toList() else (0 until c.count).toList()
-            lv.adapter = SheetAdapter(order.map { c.titles[it] }, order.indexOf(s.chapter), th.fg, this)
-            lv.setOnItemClickListener { _, _, pos, _ ->
-                s.gotoChapter(order[pos])
-                dlg.dismiss()
-            }
-            lv.setSelection(maxOf(0, order.indexOf(s.chapter) - 3))
+        lv.isNestedScrollingEnabled = true
+        lv.divider = android.graphics.drawable.InsetDrawable(ColorDrawable(faint), dp(20), 0, dp(24), 0)
+        lv.dividerHeight = maxOf(1, dp(1) / 2)
+        lv.adapter = adapter
+        root.addView(lv, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.62f).toInt()))
+        fun locate() {
+            lv.setSelectionFromTop(if (desc) c.count - 1 - cur else cur, (resources.displayMetrics.heightPixels * 0.18f).toInt())
         }
-        fill()
+        lv.setOnItemClickListener { _, _, pos, _ ->
+            s.gotoChapter(chapterAt(pos))
+            dlg.dismiss()
+        }
+        here.setOnClickListener { locate() }
+        sort.setOnClickListener {
+            desc = !desc
+            sort.text = if (desc) "倒序 ↑" else "正序 ↓"
+            adapter.notifyDataSetChanged()
+            locate()
+        }
+        locate()
         dlg.setContentView(root)
         dlg.show()
+        dlg.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(0)
+        dlg.behavior.skipCollapsed = true
+        dlg.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
     }
 
     private fun showMarks() {

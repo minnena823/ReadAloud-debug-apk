@@ -22,6 +22,8 @@ object Tracker {
         var listenMs = 0L
         var readMs = 0L
         val books = HashMap<String, Agg>()
+        /** 漫画单独记,不进阅读时长 */
+        val comics = HashMap<String, Agg>()
         val lists = HashMap<String, Agg>()
     }
 
@@ -29,6 +31,7 @@ object Tracker {
         var chars = 0L
         var ms = 0L
         val books = HashMap<String, Long>()
+        val comics = HashMap<String, Long>()
         val lists = HashMap<String, Long>()
     }
 
@@ -36,6 +39,9 @@ object Tracker {
     val daily = HashMap<String, Day>()
     var activePlaylist: String? = null
     var readerBook: String? = null
+    private var comicBook: String? = null
+    private var lastComic: String? = null
+    private var lastComicActive = 0L
 
     @set:JvmName("setEnabledFlag")
     var enabled = true
@@ -101,6 +107,24 @@ object Tracker {
         save()
     }
 
+    fun comicStart(id: String) {
+        comicBook = id
+        if (!enabled || !started) return
+        val now = SystemClock.elapsedRealtime()
+        if (id != lastComic || now - lastComicActive > 600000) {
+            year().comics.getOrPut(id) { Agg() }.plays++
+            dirty = true
+        }
+        lastComic = id
+        lastComicActive = now
+    }
+
+    fun comicStop() {
+        comicBook = null
+        lastComicActive = SystemClock.elapsedRealtime()
+        save()
+    }
+
     private fun tick() {
         val now = SystemClock.elapsedRealtime()
         val dt = if (lastTick == 0L) 0L else minOf(now - lastTick, 5000L)
@@ -114,6 +138,13 @@ object Tracker {
         if (delta > 0) {
             y.chars += delta
             d.chars += delta
+            dirty = true
+        }
+        val cb = comicBook
+        if (cb != null) {
+            y.comics.getOrPut(cb) { Agg() }.ms += dt
+            d.comics[cb] = (d.comics[cb] ?: 0L) + dt
+            lastComicActive = now
             dirty = true
         }
         val s = SpeakService.instance
@@ -167,7 +198,9 @@ object Tracker {
                 for ((id, a) in y.books) bj.put(id, JSONObject().put("p", a.plays).put("m", a.ms))
                 val lj = JSONObject()
                 for ((id, a) in y.lists) lj.put(id, JSONObject().put("p", a.plays).put("m", a.ms))
-                j.put("books", bj).put("lists", lj)
+                val cj = JSONObject()
+                for ((id, a) in y.comics) cj.put(id, JSONObject().put("p", a.plays).put("m", a.ms))
+                j.put("books", bj).put("lists", lj).put("comics", cj)
                 yj.put(k, j)
             }
             o.put("years", yj)
@@ -180,7 +213,9 @@ object Tracker {
                 for ((id, v) in d.books) bj.put(id, v)
                 val lj = JSONObject()
                 for ((id, v) in d.lists) lj.put(id, v)
-                j.put("books", bj).put("lists", lj)
+                val cj = JSONObject()
+                for ((id, v) in d.comics) cj.put(id, v)
+                j.put("books", bj).put("lists", lj).put("comics", cj)
                 dj.put(k, j)
             }
             o.put("daily", dj)
@@ -216,6 +251,7 @@ object Tracker {
                 }
                 fill(j.optJSONObject("books"), y.books)
                 fill(j.optJSONObject("lists"), y.lists)
+                fill(j.optJSONObject("comics"), y.comics)
                 years[k] = y
             }
             val dj = root.optJSONObject("daily")
@@ -237,6 +273,7 @@ object Tracker {
                     }
                     fillL(j.optJSONObject("books"), d.books)
                     fillL(j.optJSONObject("lists"), d.lists)
+                    fillL(j.optJSONObject("comics"), d.comics)
                     daily[k] = d
                 }
             }
@@ -253,6 +290,11 @@ object Tracker {
             all.readMs += y.readMs
             for ((id, a) in y.books) {
                 val t = all.books.getOrPut(id) { Agg() }
+                t.plays += a.plays
+                t.ms += a.ms
+            }
+            for ((id, a) in y.comics) {
+                val t = all.comics.getOrPut(id) { Agg() }
                 t.plays += a.plays
                 t.ms += a.ms
             }
@@ -282,6 +324,7 @@ object Tracker {
                 out.ms += d.ms
                 for ((k, v) in d.books) out.books[k] = (out.books[k] ?: 0L) + v
                 for ((k, v) in d.lists) out.lists[k] = (out.lists[k] ?: 0L) + v
+                for ((k, v) in d.comics) out.comics[k] = (out.comics[k] ?: 0L) + v
             }
             cal.add(Calendar.DAY_OF_YEAR, -1)
         }

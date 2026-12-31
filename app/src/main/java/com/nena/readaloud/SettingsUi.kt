@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -171,7 +172,7 @@ object SettingsUi {
         val more = cell(act)
         more.addView(pill(act, "更多间距 ›", false) {
             dlg.dismiss()
-            spacing(act, onChange)
+            spacing(act, onChange) { show(act, onChange, pickFont, auto) }
         })
         box.addView(pair(act, styles, more))
 
@@ -224,38 +225,66 @@ object SettingsUi {
         }
         box.addView(pair(act, ind, timerCell(act)))
 
-        val r5 = LinearLayout(act)
-        r5.gravity = Gravity.CENTER_VERTICAL
-        r5.setPadding(0, act.dp(12), 0, 0)
-        if (auto != null) r5.addView(pill(act, "自动翻页", false) {
-            dlg.dismiss()
-            auto()
-        })
-        r5.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
-        val b1 = label(act, "朗读设置", 14f, Pal.accent)
-        b1.setPadding(act.dp(10), act.dp(6), act.dp(10), act.dp(6))
-        b1.setOnClickListener {
-            dlg.dismiss()
-            listen(act)
+        box.addView(View(act).also { it.setBackgroundColor((Pal.sub and 0x00FFFFFF) or 0x26000000) },
+            LinearLayout.LayoutParams(-1, maxOf(1, act.dp(1) / 2)).also { it.topMargin = act.dp(14) })
+        val tools = LinearLayout(act)
+        tools.setPadding(0, act.dp(8), 0, 0)
+        fun tool(icon: Int, name: String, click: () -> Unit) {
+            val c = LinearLayout(act)
+            c.orientation = LinearLayout.VERTICAL
+            c.gravity = Gravity.CENTER_HORIZONTAL
+            c.setPadding(0, act.dp(6), 0, act.dp(2))
+            val iv = ImageView(act)
+            iv.setImageResource(icon)
+            iv.setColorFilter(Pal.text)
+            c.addView(iv, LinearLayout.LayoutParams(act.dp(24), act.dp(24)))
+            val t = label(act, name, 12f, Pal.sub)
+            t.setPadding(0, act.dp(5), 0, 0)
+            c.addView(t, LinearLayout.LayoutParams(-2, -2))
+            val tv = android.util.TypedValue()
+            act.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+            c.setBackgroundResource(tv.resourceId)
+            c.setOnClickListener {
+                dlg.dismiss()
+                click()
+            }
+            tools.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        val b2 = label(act, "语音库", 14f, Pal.accent)
-        b2.setPadding(act.dp(10), act.dp(6), 0, act.dp(6))
-        b2.setOnClickListener {
-            dlg.dismiss()
-            act.startActivity(Intent(act, VoiceActivity::class.java))
-        }
-        r5.addView(b1)
-        r5.addView(b2)
-        box.addView(r5)
+        if (auto != null) tool(R.drawable.ic_auto_read, "自动翻页") { auto() }
+        tool(R.drawable.ic_tune, "朗读设置") { listen(act) }
+        tool(R.drawable.ic_headset, "语音库") { act.startActivity(Intent(act, VoiceActivity::class.java)) }
+        box.addView(tools)
 
         present(dlg, box, false)
     }
 
     /** 更多间距:行、段、上、下、左右,改动即时生效 */
-    fun spacing(act: AppCompatActivity, onChange: () -> Unit) {
+    fun spacing(act: AppCompatActivity, onChange: () -> Unit, back: (() -> Unit)? = null) {
         val (dlg, box) = container(act)
         val head = LinearLayout(act)
         head.gravity = Gravity.CENTER_VERTICAL
+        if (back != null) {
+            val iv = ImageView(act)
+            iv.setImageResource(R.drawable.ic_back)
+            iv.setColorFilter(Pal.text)
+            iv.contentDescription = "返回"
+            iv.setPadding(0, act.dp(8), act.dp(16), act.dp(8))
+            iv.setOnClickListener {
+                dlg.dismiss()
+                back()
+            }
+            head.addView(iv, LinearLayout.LayoutParams(act.dp(38), act.dp(38)))
+            // 系统返回键同样退回上一层
+            dlg.setOnKeyListener { _, code, e ->
+                if (code != android.view.KeyEvent.KEYCODE_BACK) false else {
+                    if (e.action == android.view.KeyEvent.ACTION_UP) {
+                        dlg.dismiss()
+                        back()
+                    }
+                    true
+                }
+            }
+        }
         head.addView(label(act, "更多间距", 16f, Pal.text), LinearLayout.LayoutParams(0, -2, 1f))
         val reset = label(act, "还原默认设置", 13f, Pal.accent)
         reset.setPadding(act.dp(10), act.dp(6), 0, act.dp(6))

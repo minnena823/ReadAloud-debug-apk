@@ -1248,7 +1248,13 @@ class ComicActivity : AppCompatActivity() {
         if (editing) exitEdit(false) else super.onBackPressed()
     }
 
+    override fun onResume() {
+        super.onResume()
+        book?.let { Tracker.comicStart(it.id) }
+    }
+
     override fun onPause() {
+        Tracker.comicStop()
         Store.save()
         super.onPause()
     }

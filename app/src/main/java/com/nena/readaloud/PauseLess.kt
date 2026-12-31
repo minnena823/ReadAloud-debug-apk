@@ -12,11 +12,13 @@ import android.content.Context
 object PauseLess {
     val names = arrayOf("很短", "较短", "标准", "较长", "很长")
     private const val STANDARD = 2
+    /** 系统朗读引擎在逗号处自带的停顿,约数 */
+    private const val SYSTEM_BASE = 140
 
     // 各档的停顿,单位毫秒(语速 1.0 时)。
-    private val DUN = intArrayOf(40, 60, 90, 150, 230)
-    private val COMMA = intArrayOf(60, 90, 140, 230, 340)
-    private val COLON = intArrayOf(80, 130, 200, 320, 440)
+    private val DUN = intArrayOf(40, 60, 140, 250, 380)
+    private val COMMA = intArrayOf(60, 90, 200, 350, 540)
+    private val COLON = intArrayOf(80, 130, 280, 450, 660)
     private val STRONG = intArrayOf(120, 200)
     private val EXTRA = floatArrayOf(0f, 0f, 0f, 0.6f, 1.2f)
 
@@ -75,7 +77,7 @@ object PauseLess {
     fun systemPad(piece: String, endOfPara: Boolean, speed: Float): Long {
         val c = weakEnd(piece, endOfPara)
         val ms = if (c == null) pad(piece, endOfPara, speed)
-        else if (level() > STANDARD) (weakMs(c) - COMMA[STANDARD]).coerceAtLeast(0) / rate(speed) else 0f
+        else if (level() >= STANDARD) (weakMs(c) - SYSTEM_BASE).coerceAtLeast(0) / rate(speed) else 0f
         return ms.toLong().coerceAtLeast(if (level() < STANDARD) 1L else 30L)
     }
 

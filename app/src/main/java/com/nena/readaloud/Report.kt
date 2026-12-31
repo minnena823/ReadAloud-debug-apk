@@ -93,6 +93,11 @@ class ReadingStatsDialog(private val act: AppCompatActivity) {
             p.name + " " + fmtDuration(e.value)
         }
         kv("书单前三", if (lists.isEmpty()) "暂无" else lists.joinToString("\n"))
+        val comics = d.comics.entries.sortedByDescending { it.value }.mapNotNull { e ->
+            val b = Store.books.firstOrNull { it.id == e.key } ?: return@mapNotNull null
+            "《" + b.title + "》 " + fmtDuration(e.value)
+        }.take(3)
+        kv("最爱漫画", if (comics.isEmpty()) "暂无" else comics.joinToString("\n"))
     }
 
     private fun render() {
@@ -239,7 +244,8 @@ class ReportDialog(private val act: AppCompatActivity) {
     private fun rankBy(y: Tracker.Year, pick: (Book) -> List<String>, n: Int): List<Pair<String, String>> {
         val m = HashMap<String, Long>()
         val ms = HashMap<String, Long>()
-        for ((id, a) in y.books) {
+        // 分类排行里书和漫画一起算
+        for ((id, a) in y.books.entries + y.comics.entries) {
             val b = Store.books.firstOrNull { it.id == id } ?: continue
             for (k in pick(b)) {
                 if (k.isBlank()) continue
@@ -281,16 +287,18 @@ class ReportDialog(private val act: AppCompatActivity) {
         }
         big(String.format(Locale.US, "%.2f 万字", y.chars / 10000.0), "阅读字数", fmtDuration(y.listenMs), "听书时长")
         big(fmtDuration(y.readMs), "看书时长", y.books.count { it.value.plays > 0 || it.value.ms > 0 }.toString() + " 本", "读过的书")
+        big(fmtDuration(y.comics.values.sumOf { it.ms }), "看漫画时长", y.comics.size.toString() + " 本", "看过的漫画")
         content.addView(grid)
 
         rankRows(section("最爱 CP · 前三"), rankBy(y, { listOf(it.cp) }, 3))
         rankRows(section("最爱原作 · 前三"), rankBy(y, { listOf(it.extra[BookInfo.WORK] ?: "") }, 3))
-        val top = y.books.entries.mapNotNull { e ->
+        fun most(m: Map<String, Tracker.Agg>): List<Pair<String, String>> = m.entries.mapNotNull { e ->
             val b = Store.books.firstOrNull { it.id == e.key } ?: return@mapNotNull null
             Triple(b.title, e.value.plays, e.value.ms)
         }.sortedWith(compareByDescending<Triple<String, Int, Long>> { it.second }.thenByDescending { it.third }).take(10)
             .map { Pair(it.first, it.second.toString() + " 次") }
-        rankRows(section("阅读次数最多的文件 · 前十"), top)
+        rankRows(section("阅读次数最多的书籍 · 前十"), most(y.books))
+        rankRows(section("阅读次数最多的漫画 · 前十"), most(y.comics))
         rankRows(section("最爱标签 · 前三"), rankBy(y, { it.tags }, 3))
         rankRows(section("最爱作者 · 前三"), rankBy(y, { listOf(it.author) }, 3))
         val lists = y.lists.entries.mapNotNull { e ->
