@@ -304,20 +304,31 @@ class MainActivity : AppCompatActivity() {
         (h.card.tag as IntArray).let { clp.width = it[0]; clp.height = it[1] }
         h.card.layoutParams = clp
         if ((inPanel || gridMode()) && h.itemView.layoutParams != null) {
+        if (!inPanel) {
+        h.title.setLines(2)
+        h.itemView.post {
         val il = h.itemView.layoutParams
-        if (!inPanel && list.height > 0) {
+        val lh = list.height - list.paddingTop - list.paddingBottom
+        if (il != null && lh > 0 && list.width > 0) {
         val dpx = h.itemView.resources.displayMetrics.density
-        val availH = list.height - list.paddingTop - list.paddingBottom
-        val blk = 2f * (h.title.paint.fontSpacing + dpx) + h.sub.paint.fontSpacing + 32 * dpx
-        val chPx = ((availH - 2f * blk - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()
         val gl = h.card.layoutParams
+        gl.height = 0
+        h.card.layoutParams = gl
+        il.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        h.itemView.measure(View.MeasureSpec.makeMeasureSpec(list.width / 3, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val ovh = h.itemView.measuredHeight + (6 * dpx).toInt()
+        val chPx = ((lh - 2f * ovh - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()
         gl.height = chPx
         h.card.layoutParams = gl
-        il.height = chPx + blk.toInt()
-        } else {
-        il.height = ViewGroup.LayoutParams.WRAP_CONTENT
-        }
+        il.height = chPx + ovh
         h.itemView.layoutParams = il
+        }
+        }
+        } else {
+        val il = h.itemView.layoutParams
+        il.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        h.itemView.layoutParams = il
+        }
         }
 
             val r = data[position]
