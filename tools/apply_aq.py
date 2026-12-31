@@ -183,4 +183,14 @@ il.height = ViewGroup.LayoutParams.WRAP_CONTENT
 h.itemView.layoutParams = il
 }
 }""")
+patch("MainActivity.kt", """h.title.setLines(2)""", """h.title.setLines(2)
+h.itemView.post {
+val pb2 = (46 * h.itemView.resources.displayMetrics.density).toInt()
+val hp2 = maxOf(h.tile.paddingLeft, h.tile.paddingRight)
+h.tile.setPadding(hp2, h.tile.paddingTop, hp2, maxOf(h.tile.paddingBottom, pb2))
+h.tile.gravity = android.view.Gravity.CENTER_HORIZONTAL or (h.tile.gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK)
+h.tile.textAlignment = View.TEXT_ALIGNMENT_CENTER
+h.title.textAlignment = View.TEXT_ALIGNMENT_CENTER
+h.sub.textAlignment = View.TEXT_ALIGNMENT_CENTER
+}""", "封面预览字避开底部图标并居中", marker="val pb2 = ")
 finish()
