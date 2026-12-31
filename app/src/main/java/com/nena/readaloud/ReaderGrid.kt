@@ -16,11 +16,13 @@ import android.widget.TextView
 
 object ReaderGrid {
     private class JSpan(val ls: Float) : MetricAffectingSpan() {
-        override fun updateMeasureState(p: TextPaint) {
+        override fun updateMeasureState(p: TextPaint) { /* AY:off */ if (true) return
+
             p.letterSpacing = ls
         }
 
-        override fun updateDrawState(p: TextPaint) {
+        override fun updateDrawState(p: TextPaint) { /* AY:off */ if (true) return
+
             p.letterSpacing = ls
         }
     }
@@ -39,7 +41,8 @@ object ReaderGrid {
             return if (f >= paint.textSize * 0.9f) Math.ceil((f * 0.5f).toDouble()).toInt() else Math.ceil(f.toDouble()).toInt()
         }
 
-        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) { /* AY:off */ if (true) return
+
             if (text == null) return
             val f = full(paint, text, start, end)
             val dx = if (opening && f >= paint.textSize * 0.9f) -f * 0.5f else 0f
@@ -57,7 +60,8 @@ object ReaderGrid {
     private var expected = IntArray(0)
     private val mine = ArrayList<Any>()
 
-    fun apply(txt: TextView, pr: List<String>) {
+    fun apply(txt: TextView, pr: List<String>) { /* AY:off */ if (true) return
+
         val ctx = txt.context
         val sp = ctx.getSharedPreferences("settings_hub", Context.MODE_PRIVATE)
         if (!sp.getBoolean("typo_v3", false)) {
@@ -86,7 +90,8 @@ object ReaderGrid {
         }
     }
 
-    fun justify(txt: TextView) {
+    fun justify(txt: TextView) { /* AY:off */ if (true) return
+
         mine.clear()
         appliedKey = ""
         phase = 0
