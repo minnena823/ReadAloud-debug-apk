@@ -1,6 +1,8 @@
 package com.nena.readaloud
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Build
 import android.text.Layout
 import android.text.Spannable
@@ -8,6 +10,7 @@ import android.text.TextPaint
 import android.text.style.AlignmentSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.widget.TextView
 
@@ -22,6 +25,31 @@ object ReaderGrid {
         }
     }
 
+    private class SqSpan(val opening: Boolean) : ReplacementSpan() {
+        private fun full(paint: Paint, text: CharSequence, start: Int, end: Int): Float {
+            val p = Paint(paint)
+            p.letterSpacing = 0f
+            return p.measureText(text, start, end)
+        }
+
+        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) paint.getFontMetricsInt(fm)
+            if (text == null) return 0
+            val f = full(paint, text, start, end)
+            return if (f >= paint.textSize * 0.9f) Math.ceil((f * 0.5f).toDouble()).toInt() else Math.ceil(f.toDouble()).toInt()
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            if (text == null) return
+            val f = full(paint, text, start, end)
+            val dx = if (opening && f >= paint.textSize * 0.9f) -f * 0.5f else 0f
+            canvas.drawText(text, start, end, x + dx, y.toFloat(), paint)
+        }
+    }
+
+    private const val OPEN_SET = "（【《〈「『〔〖〘〚“‘"
+    private const val CLOSE_SET = "）】》〉」』〕〗〙〛”’"
+    private var phase = 0
     private var gridOn = true
     private var lastTxt: TextView? = null
     private var appliedKey = ""
@@ -61,6 +89,7 @@ object ReaderGrid {
     fun justify(txt: TextView) {
         mine.clear()
         appliedKey = ""
+        phase = 0
         verified = true
         expected = IntArray(0)
         txt.requestLayout()
@@ -87,6 +116,19 @@ object ReaderGrid {
                 return
             }
             appliedKey = key
+            phase = 0
+        }
+        if (phase == 0) {
+            phase = 1
+            val added = try {
+                addSq(sp)
+            } catch (e: Throwable) {
+                0
+            }
+            if (added > 0) return
+        }
+        if (phase == 1) {
+            phase = 2
             try {
                 applyFrom(sp, l, w.toFloat(), txt.textSize)
                 verified = false
@@ -96,7 +138,7 @@ object ReaderGrid {
             }
             return
         }
-        if (!verified) {
+        if (phase == 2 && !verified) {
             verified = true
             val l2 = txt.layout ?: return
             var bad = l2.lineCount != expected.size
@@ -109,7 +151,33 @@ object ReaderGrid {
                 }
             }
             if (bad) clearAll(sp)
+            phase = 3
         }
+    }
+
+    private fun addSq(sp: Spannable): Int {
+        val full = sp.toString()
+        val skip = ArrayList<IntArray>()
+        for (o in sp.getSpans(0, full.length, RelativeSizeSpan::class.java)) skip.add(intArrayOf(sp.getSpanStart(o), sp.getSpanEnd(o)))
+        var n = 0
+        for (i in full.indices) {
+            val c = full[i]
+            val op = OPEN_SET.indexOf(c) >= 0
+            if (!op && CLOSE_SET.indexOf(c) < 0) continue
+            var bad = false
+            for (r in skip) {
+                if (r[0] <= i && r[1] > i) {
+                    bad = true
+                    break
+                }
+            }
+            if (bad) continue
+            val s = SqSpan(op)
+            sp.setSpan(s, i, i + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            mine.add(s)
+            n++
+        }
+        return n
     }
 
     private fun applyFrom(sp: Spannable, l: Layout, w: Float, size: Float) {
@@ -138,7 +206,14 @@ object ReaderGrid {
             val lastStart = e - Character.charCount(Character.codePointBefore(full, e))
             val slack = target - l.getLineWidth(i)
             if (slack <= 0.5f) continue
-            val ls = slack / (cp - 1) / size
+            var sq = 0
+            for (k in s until lastStart) {
+                val ch = full[k]
+                if (OPEN_SET.indexOf(ch) >= 0 || CLOSE_SET.indexOf(ch) >= 0) sq++
+            }
+            val eff = cp - 1 - sq
+            if (eff < 2) continue
+            val ls = slack / eff / size
             if (ls > 0.35f) continue
             val js = JSpan(ls)
             sp.setSpan(js, s, lastStart, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
