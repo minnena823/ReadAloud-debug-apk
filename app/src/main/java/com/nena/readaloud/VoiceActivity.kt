@@ -479,27 +479,6 @@ class VoiceActivity : AppCompatActivity() {
     "en" -> listOf("en-US-AvaNeural" to "Ava(女)", "en-US-EmmaNeural" to "Emma(女)", "en-US-JennyNeural" to "Jenny(女)", "en-US-AriaNeural" to "Aria(女)", "en-GB-SoniaNeural" to "Sonia 英式(女)", "en-US-GuyNeural" to "Guy(男)", "en-US-BrianNeural" to "Brian(男)", "en-US-AndrewNeural" to "Andrew(男)", "en-US-ChristopherNeural" to "Christopher(男)", "en-GB-RyanNeural" to "Ryan 英式(男)")
     else -> listOf("zh-CN-XiaoxiaoNeural" to "晓晓(女)", "zh-CN-XiaoyiNeural" to "晓伊(女)", "zh-CN-YunxiNeural" to "云希(男)", "zh-CN-YunyangNeural" to "云扬(男)", "zh-CN-YunjianNeural" to "云健(男)", "zh-CN-YunxiaNeural" to "云夏(男,少年)")
     }
-    private fun withRemove(row: View, m: VoiceModel): View {
-
-    val isOnline = m.type == "online"
-    val l = link("移除") {
-    val msg = if (isOnline) "移除在线音库「${m.name}」?音库管理里对应的项目也会一起删除。" else "移除离线音库「${m.name}」?已下载的文件会被删除,音库管理里这一项会变回「下载」。"
-    AlertDialog.Builder(this).setMessage(msg).setPositiveButton("移除") { _, _ ->
-    Voices.delete(this, m)
-    SpeakService.instance?.voiceChanged()
-    Voices.status.remove(m.id)
-    render()
-    }.setNegativeButton("取消", null).show()
-    }
-    l.setTextColor(Pal.sub)
-    (row as LinearLayout).addView(l)
-    return row
-    }
-    private fun edgeVoices(k: String): List<Pair<String, String>> = when (k) {
-    "ja" -> listOf("ja-JP-NanamiNeural" to "Nanami 七海(女)", "ja-JP-KeitaNeural" to "Keita 圭太(男)")
-    "en" -> listOf("en-US-AvaNeural" to "Ava(女)", "en-US-EmmaNeural" to "Emma(女)", "en-US-JennyNeural" to "Jenny(女)", "en-US-AriaNeural" to "Aria(女)", "en-GB-SoniaNeural" to "Sonia 英式(女)", "en-US-GuyNeural" to "Guy(男)", "en-US-BrianNeural" to "Brian(男)", "en-US-AndrewNeural" to "Andrew(男)", "en-US-ChristopherNeural" to "Christopher(男)", "en-GB-RyanNeural" to "Ryan 英式(男)")
-    else -> listOf("zh-CN-XiaoxiaoNeural" to "晓晓(女)", "zh-CN-XiaoyiNeural" to "晓伊(女)", "zh-CN-YunxiNeural" to "云希(男)", "zh-CN-YunyangNeural" to "云扬(男)", "zh-CN-YunjianNeural" to "云健(男)", "zh-CN-YunxiaNeural" to "云夏(男,少年)")
-    }
     private fun onlineForm(kind: String) {
         val k = cur
         val azVoice = when (k) {
@@ -544,16 +523,6 @@ class VoiceActivity : AppCompatActivity() {
         }
         val name = add("名称", title + " " + langNames[k])
         val edits = fields.map { add(it.label, it.def) }
-        if (kind == "edge") {
-        val pickV = link("▾ 从列表选择声音") {
-        val vl = edgeVoices(k)
-        AlertDialog.Builder(this).setTitle("选择声音")
-        .setItems(vl.map { it.second }.toTypedArray()) { _, w -> edits[0].setText(vl[w].first) }
-        .show()
-        }
-        pickV.setPadding(0, dp(6), 0, dp(2))
-        box.addView(pickV)
-        }
         if (kind == "edge") {
         val pickV = link("▾ 从列表选择声音") {
         val vl = edgeVoices(k)
