@@ -106,24 +106,81 @@ il.height = ViewGroup.LayoutParams.WRAP_CONTENT
 h.itemView.layoutParams = il
 }
 }""", "", "去掉上一版会裁掉封面右侧的写法")
-patch("MainActivity.kt", """val chPx = ((availH - 178 * dpx) / 3f).coerceIn(100 * dpx, 150 * dpx).toInt()""", """val blk = 2f * (h.title.paint.fontSpacing + dpx) + h.sub.paint.fontSpacing + 32 * dpx
-val chPx = ((availH - 2f * blk - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()""", "标题块高度按实际字体计算", soft=True)
-patch("MainActivity.kt", """il.height = chPx + (84 * dpx).toInt()""", """il.height = chPx + blk.toInt()""", "格子高度", soft=True)
-patch("MainActivity.kt", """h.card.layoutParams = clp""", """h.card.layoutParams = clp
-if ((inPanel || gridMode()) && h.itemView.layoutParams != null) {
+
+def grid_block(new_block):
+    txt, p = rd("MainActivity.kt")
+    if txt is None:
+        return
+    if "val ovh = " in txt:
+        print("已应用: MainActivity.kt 书架网格(按实测高度)")
+        return
+    start_marker = "if ((inPanel || gridMode()) && h.itemView.layoutParams != null) {"
+    si = txt.find(start_marker)
+    lines = [l for l in new_block.strip("\n").split("\n") if l.strip()]
+    if si >= 0:
+        ls = txt.rfind("\n", 0, si) + 1
+        indent = txt[ls:si]
+        depth = 0
+        i = si + len(start_marker) - 1
+        end = -1
+        while i < len(txt):
+            c = txt[i]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+            i += 1
+        if end < 0:
+            warn.append("MainActivity.kt : 书架网格(找不到旧块结尾)")
+            return
+        if end < len(txt) and txt[end] == "\r":
+            end += 1
+        if end < len(txt) and txt[end] == "\n":
+            end += 1
+        rep = "\n".join(indent + l.strip() for l in lines) + "\n"
+        txt = txt[:ls] + rep + txt[end:]
+    else:
+        a = txt.find("h.card.layoutParams = clp")
+        if a < 0:
+            warn.append("MainActivity.kt : 书架网格(找不到插入位置)")
+            return
+        eol = txt.find("\n", a)
+        ls = txt.rfind("\n", 0, a) + 1
+        m0 = re.match(r"[ \t]*", txt[ls:a])
+        indent = m0.group(0) if m0 else ""
+        rep = "\n".join(indent + l.strip() for l in lines) + "\n"
+        txt = txt[:eol + 1] + rep + txt[eol + 1:]
+    open(p, "w", encoding="utf-8").write(txt)
+    print("已修改: MainActivity.kt 书架网格(按实测高度)")
+
+grid_block("""if ((inPanel || gridMode()) && h.itemView.layoutParams != null) {
+if (!inPanel) {
+h.title.setLines(2)
+h.itemView.post {
 val il = h.itemView.layoutParams
-if (!inPanel && list.height > 0) {
+val lh = list.height - list.paddingTop - list.paddingBottom
+if (il != null && lh > 0 && list.width > 0) {
 val dpx = h.itemView.resources.displayMetrics.density
-val availH = list.height - list.paddingTop - list.paddingBottom
-val blk = 2f * (h.title.paint.fontSpacing + dpx) + h.sub.paint.fontSpacing + 32 * dpx
-val chPx = ((availH - 2f * blk - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()
 val gl = h.card.layoutParams
+gl.height = 0
+h.card.layoutParams = gl
+il.height = ViewGroup.LayoutParams.WRAP_CONTENT
+h.itemView.measure(View.MeasureSpec.makeMeasureSpec(list.width / 3, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+val ovh = h.itemView.measuredHeight + (6 * dpx).toInt()
+val chPx = ((lh - 2f * ovh - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()
 gl.height = chPx
 h.card.layoutParams = gl
-il.height = chPx + blk.toInt()
-} else {
-il.height = ViewGroup.LayoutParams.WRAP_CONTENT
-}
+il.height = chPx + ovh
 h.itemView.layoutParams = il
-}""", "书架网格固定格子", marker="val blk = ")
+}
+}
+} else {
+val il = h.itemView.layoutParams
+il.height = ViewGroup.LayoutParams.WRAP_CONTENT
+h.itemView.layoutParams = il
+}
+}""")
 finish()

@@ -39,8 +39,8 @@ object ReaderGrid {
 
     private class Plan(val starts: List<Int>, val spans: List<Any>)
 
-    private const val NO_START = "，。、；：！？）】》〉」』〕〗〙〛”’…‥—～·%％,.;:!?)]}ゝゞ々ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ\"'"
-    private const val NO_END = "（【《〈「『〔〖〘〚“‘([{\"'”’"
+    private const val NO_START = "，。、．；：！？）】》〉」』〕〗〙〛〟”’…‥—～〜·・%％‼⁇⁈⁉゛゜ヽヾゝゞ々ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.;:!?)]}\"'"
+    private const val NO_END = "（【《〈「『〔〖〘〚〝“‘([{\"'”’"
     private const val SQUEEZE = "，。、；：！？）】》〉」』〕”’（【《〈「『〔“‘"
     private const val OPENING = "（【《〈「『〔“‘"
 
@@ -196,8 +196,7 @@ object ReaderGrid {
                 return
             }
             if (kk == m - 1) break
-            var tail = kk
-            while (tail + 1 < m && (nos[tail + 1] || noe[tail])) tail++
+            val tail = kk
             var e = kk
             var sel: List<Int> = emptyList()
             if (tail > kk) {
