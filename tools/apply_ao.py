@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# 阶段 AO:构建前自动修改源码(可重复运行,已改过的会跳过)
 import os, re
 
 SRC = "app/src/main/java/com/nena/readaloud"
@@ -18,15 +17,19 @@ def lines_of(s):
 def build(lines):
     return re.compile(r"[ \t]*" + r"[ \t]*\r?\n[ \t]*".join(re.escape(l) for l in lines))
 
-def patch(name, old, new, label):
+def patch(name, old, new, label, marker=None):
     txt, p = rd(name)
     if txt is None:
         return
-    nl = lines_of(new)
-    if nl and build(nl).search(txt):
+    if marker and marker in txt:
         print("已应用:", name, label)
         return
-    m = build(lines_of(old)).search(txt)
+    ol = lines_of(old)
+    nl = lines_of(new)
+    if nl and len(nl) >= len(ol) and build(nl).search(txt):
+        print("已应用:", name, label)
+        return
+    m = build(ol).search(txt)
     if not m:
         if nl:
             warn.append(name + " : " + label)
@@ -38,6 +41,28 @@ def patch(name, old, new, label):
     txt = txt[:m.start()] + rep + txt[m.end():]
     open(p, "w", encoding="utf-8").write(txt)
     print("已修改:", name, label)
+
+def remove_all(name, line, label, after=""):
+    txt, p = rd(name)
+    if txt is None:
+        return
+    cut = txt.find(after) if after else 0
+    if cut < 0:
+        cut = 0
+    pat = re.compile(r"[ \t]*" + re.escape(line) + r"[ \t]*\r?\n")
+    tail, n = pat.subn("", txt[cut:])
+    if n:
+        open(p, "w", encoding="utf-8").write(txt[:cut] + tail)
+        print("已修改:", name, label, "(删除 %d 处)" % n)
+    else:
+        print("已应用:", name, label)
+
+def finish():
+    if warn:
+        print("==== 以下几处没有找到要修改的位置(不影响其余修改)====")
+        for w in warn:
+            print("  - " + w)
+    print("完成")
 
 patch("Voices.kt", '''arrayOf("zh-CN-YunyangNeural", "Edge 云扬(男)", "zh"),
 arrayOf("zh-CN-YunjianNeural", "Edge 云健(男)", "zh"),''', "", "中文默认只留晓晓/晓伊/云希")
@@ -75,7 +100,7 @@ AlertDialog.Builder(this).setTitle("选择声音")
 }
 pickV.setPadding(0, dp(6), 0, dp(2))
 box.addView(pickV)
-}''', "Edge 声音下拉")
+}''', "Edge 声音下拉", marker="val pickV = link(")
 patch("VoiceActivity.kt",
  '''private fun onlineForm(kind: String) {''',
  '''private fun withRemove(row: View, m: VoiceModel): View {
@@ -99,7 +124,7 @@ private fun edgeVoices(k: String): List<Pair<String, String>> = when (k) {
 "en" -> listOf("en-US-AvaNeural" to "Ava(女)", "en-US-EmmaNeural" to "Emma(女)", "en-US-JennyNeural" to "Jenny(女)", "en-US-AriaNeural" to "Aria(女)", "en-GB-SoniaNeural" to "Sonia 英式(女)", "en-US-GuyNeural" to "Guy(男)", "en-US-BrianNeural" to "Brian(男)", "en-US-AndrewNeural" to "Andrew(男)", "en-US-ChristopherNeural" to "Christopher(男)", "en-GB-RyanNeural" to "Ryan 英式(男)")
 else -> listOf("zh-CN-XiaoxiaoNeural" to "晓晓(女)", "zh-CN-XiaoyiNeural" to "晓伊(女)", "zh-CN-YunxiNeural" to "云希(男)", "zh-CN-YunyangNeural" to "云扬(男)", "zh-CN-YunjianNeural" to "云健(男)", "zh-CN-YunxiaNeural" to "云夏(男,少年)")
 }
-private fun onlineForm(kind: String) {''', "withRemove / edgeVoices 函数")
+private fun onlineForm(kind: String) {''', "withRemove / edgeVoices 函数", marker="private fun withRemove(")
 patch("VoiceActivity.kt", '''Voices.setPauseScale(this, pauseVals[w])''', '''Voices.setPauseScale(this, pauseVals[w])
 PauseLess.set(this, false)''', "停顿对话框同步")
 
@@ -122,11 +147,6 @@ System.arraycopy(audio, 0, pcm, lead, audio.size)''',
 val pcm = FloatArray(lead + audioF.size + pad)
 System.arraycopy(audioF, 0, pcm, lead, audioF.size)''',
  "间隔少")
-
-patch("SettingsUi.kt", '''box.addView(sleepBlock(act))
-box.addView(VoicePick.pauseBlock(act, Pal.accent, Pal.text, Pal.sub, Pal.card))''', '''box.addView(VoicePick.pauseBlock(act, Pal.accent, Pal.text, Pal.sub, Pal.card))''', "定时关闭置底(1)")
-patch("SettingsUi.kt", '''present(dlg, box, true)''', '''box.addView(sleepBlock(act))
-present(dlg, box, true)''', "定时关闭置底(2)")
 
 patch("ReaderActivity.kt", '''EpubStyles.get(book, svc?.chapter ?: 0, pr)''', '''EpubStyles2.get(book, svc?.chapter ?: 0, pr)''', "样式匹配 v2")
 patch("ReaderActivity.kt", '''checkGrid(pr)''', '''ReaderGrid.apply(txt, pr)''', "网格对齐 v2")
@@ -173,8 +193,4 @@ dot.setColor(col)
 h.card.background = dot
 h.title.text = r.mark.note''', "书签圆圈(2)")
 
-if warn:
-    print("==== 以下几处没有找到要修改的位置(不影响其余修改)====")
-    for w in warn:
-        print("  - " + w)
-print("完成")
+finish()
