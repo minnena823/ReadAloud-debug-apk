@@ -308,11 +308,12 @@ class MainActivity : AppCompatActivity() {
         if (!inPanel && list.height > 0) {
         val dpx = h.itemView.resources.displayMetrics.density
         val availH = list.height - list.paddingTop - list.paddingBottom
-        val chPx = ((availH - 178 * dpx) / 3f).coerceIn(100 * dpx, 150 * dpx).toInt()
+        val blk = 2f * (h.title.paint.fontSpacing + dpx) + h.sub.paint.fontSpacing + 32 * dpx
+        val chPx = ((availH - 2f * blk - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()
         val gl = h.card.layoutParams
         gl.height = chPx
         h.card.layoutParams = gl
-        il.height = chPx + (84 * dpx).toInt()
+        il.height = chPx + blk.toInt()
         } else {
         il.height = ViewGroup.LayoutParams.WRAP_CONTENT
         }
