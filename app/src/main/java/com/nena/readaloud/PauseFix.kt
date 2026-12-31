@@ -6,14 +6,6 @@ import kotlin.math.sqrt
 object PauseFix {
     private const val WEAK = "，,、；;：:"
 
-    private fun ms(c: Char): Int = when (c) {
-        '；', ';' -> 420
-        '：', ':' -> 380
-        '，', ',' -> 340
-        '、' -> 260
-        else -> 300
-    }
-
     fun insert(x: FloatArray, sr: Int, text: String, speed: Float): FloatArray {
         val total = text.count { it.isLetterOrDigit() }
         if (total < 4 || x.size < sr / 3) return x
@@ -21,7 +13,7 @@ object PauseFix {
         var spoken = 0
         for (ch in text) {
             if (ch.isLetterOrDigit()) spoken++
-            else if (WEAK.indexOf(ch) >= 0 && spoken in 1 until total) marks.add(Pair(spoken.toFloat() / total, ms(ch)))
+            else if (WEAK.indexOf(ch) >= 0 && spoken in 1 until total) marks.add(Pair(spoken.toFloat() / total, PauseLess.weakMs(ch)))
         }
         if (marks.isEmpty()) return x
         val win = maxOf(1, sr / 100)
@@ -57,7 +49,7 @@ object PauseFix {
         }
         if (gaps.isEmpty()) return x
         val span = (b - a + 1).toFloat()
-        val scale = Voices.pauseScale().coerceAtLeast(1f) / speed.coerceIn(0.6f, 2.5f)
+        val scale = 1f / speed.coerceIn(0.6f, 2.5f)
         val strong = ArrayList<IntArray>()
         for (g in gaps) if (g[1] - g[0] >= 6) strong.add(g)
         val assigned = HashMap<IntArray, Int>()
@@ -94,6 +86,7 @@ object PauseFix {
             if (m != null) {
                 val extra = (sr * m * scale / 1000f).toInt() - have
                 if (extra > sr / 50) ops.add(intArrayOf(((g[0] + g[1]) / 2) * win, 0, extra))
+                else if (extra < -sr / 50) ops.add(intArrayOf(g[0] * win + (have + extra) / 2, -extra, 0))
             } else if (have > sr * 90 / 1000) {
                 val start = g[0] * win + keep / 2
                 ops.add(intArrayOf(start, have - keep, 0))

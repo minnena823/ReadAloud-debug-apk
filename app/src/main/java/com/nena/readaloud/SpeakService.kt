@@ -789,7 +789,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             i = end
         }
         val rsAll = Sent.ranges(p)
-        val ms = (Sent.pauseMs(text, sent >= rsAll.size - 1) * Voices.pauseScale() / Prefs.rate.coerceIn(0.6f, 2.5f)).toLong()
+        val ms = PauseLess.systemPad(text, sent >= rsAll.size - 1, Prefs.rate)
         t.playSilentUtterance(maxOf(ms, 30L), if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, "$g:$para:$sent:1")
         listener?.onPosition()
         updateNotif()
@@ -883,9 +883,10 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
                         }
                         val lead = if (kind == 2) sr * 60 / 1000 else 0
                         val mul = if (pm) 1.5f else 1f
-                        val ms = (Sent.pauseMs(st, s == rs.size - 1) * mul * Voices.pauseScale() / speed.coerceIn(0.6f, 2.5f)).toInt()
+                        val endOfPara = s == rs.size - 1
+                        val ms = (PauseLess.pad(st, endOfPara, speed) * mul).toInt()
                         val pad = (sr.toLong() * ms / 1000L).toInt().coerceAtLeast(0)
-                        val audioF = if (PauseLess.on()) PauseLess.trim(audio, sr) else audio
+                        val audioF = PauseLess.shape(audio, sr, st, endOfPara, speed)
                         val pcm = FloatArray(lead + audioF.size + pad)
                         System.arraycopy(audioF, 0, pcm, lead, audioF.size)
                         put(Item(curCh, p, s, st.count { !it.isWhitespace() }, pcm, sr, false))

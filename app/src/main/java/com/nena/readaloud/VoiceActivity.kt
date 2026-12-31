@@ -286,7 +286,7 @@ class VoiceActivity : AppCompatActivity() {
         row.addView(link("下载地址前缀") { mirrorDialog() })
         row.addView(link("HuggingFace 地址(日语)") { hfDialog() })
         box.addView(row)
-        box.addView(link("朗读停顿:" + pauseNames[pauseIdx()]) { pauseDialog() })
+        box.addView(link("朗读停顿:" + PauseLess.names[PauseLess.level()]) { pauseDialog() })
         box.addView(link("日语句尾拖长(piper-plus):" + tailNames[tailIdx()]) { tailDialog() })
 
         box.addView(link("原生库诊断") { showNativeReport() })
@@ -391,9 +391,6 @@ class VoiceActivity : AppCompatActivity() {
         render()
     }
 
-    private val pauseVals = floatArrayOf(0f, 0.6f, 1.0f, 1.4f, 1.8f)
-    private val pauseNames = arrayOf("无额外停顿", "较短", "标准", "较长", "很长")
-
     private val tailVals = floatArrayOf(1.0f, 1.4f, 1.8f, 2.4f, 3.0f)
     private val tailNames = arrayOf("关闭", "轻", "标准", "强", "最强")
 
@@ -415,18 +412,10 @@ class VoiceActivity : AppCompatActivity() {
             .setNegativeButton("关闭", null).show()
     }
 
-    private fun pauseIdx(): Int {
-        val c = Voices.pauseScale()
-        var best = 2
-        for (i in pauseVals.indices) if (Math.abs(pauseVals[i] - c) < Math.abs(pauseVals[best] - c)) best = i
-        return best
-    }
-
     private fun pauseDialog() {
         AlertDialog.Builder(this).setTitle("朗读停顿(逗号、句号、段落之间的间隔)")
-            .setSingleChoiceItems(pauseNames, pauseIdx()) { d, w ->
-                Voices.setPauseScale(this, pauseVals[w])
-                PauseLess.set(this, false)
+            .setSingleChoiceItems(PauseLess.names, PauseLess.level()) { d, w ->
+                PauseLess.pick(this, w)
                 d.dismiss()
                 Toast.makeText(this, "下一句起生效", Toast.LENGTH_SHORT).show()
                 render()

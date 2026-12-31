@@ -312,8 +312,8 @@ class MainActivity : AppCompatActivity() {
         h.tile.setPadding(hp2, h.tile.paddingTop, hp2, maxOf(h.tile.paddingBottom, pb2))
         h.tile.gravity = android.view.Gravity.CENTER_HORIZONTAL or (h.tile.gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK)
         h.tile.textAlignment = View.TEXT_ALIGNMENT_CENTER
-        h.title.textAlignment = View.TEXT_ALIGNMENT_CENTER
-        h.sub.textAlignment = View.TEXT_ALIGNMENT_CENTER
+        h.title.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        h.sub.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
         h.itemView.post {
         val il = h.itemView.layoutParams
