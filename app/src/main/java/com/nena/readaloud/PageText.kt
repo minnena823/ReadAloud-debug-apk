@@ -1,0 +1,499 @@
+package com.nena.readaloud
+
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.text.LineBreakConfig
+import android.icu.text.BreakIterator
+import android.os.Build
+import android.text.Layout
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.style.AlignmentSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.ScaleXSpan
+import android.util.AttributeSet
+import android.widget.TextView
+import androidx.appcompat.widget.AppCompatTextView
+import java.util.Locale
+
+/**
+ * 阅读页正文。中文、日文共用一套行调整规则:
+ *  1. 断行由这里决定:先装满一行,避头尾不满足时只往下一行推,不压缩任何标点。
+ *  2. 每个非末行都用字距补到同一条右边线,段末行保持自然宽度。
+ *  3. 补齐后的行正好放不下下一个字,所以系统断行与这里的计算一致,
+ *     选中、点读、书签、朗读高亮仍使用系统的同一套坐标。
+ * 只增加字距标记,不改文字内容和偏移。
+ */
+class PageText @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyle: Int = android.R.attr.textViewStyle
+) : AppCompatTextView(context, attrs, defStyle) {
+
+    /**
+     * 一段连续文字的附加字距,单位像素。
+     * 系统断行时读 updateMeasureState,绘制、选中、定位时读 updateDrawState。
+     * 断行用的字距略小一点(fit),保证不会提前换行;画出来的字距(px)正好补到右边线。
+     */
+    private class GapSpan(val px: Float, val fit: Float) : MetricAffectingSpan() {
+        override fun updateDrawState(tp: TextPaint) = apply(tp, px)
+        override fun updateMeasureState(tp: TextPaint) = apply(tp, fit)
+        private fun apply(tp: TextPaint, v: Float) {
+            val em = tp.textSize * tp.textScaleX
+            if (em > 0f) tp.letterSpacing = v / em
+        }
+    }
+
+    /** 批量写入字距时不逐个触发重排;同时拒绝旧排版代码写入的变形标记。 */
+    private class PageSpannable(src: CharSequence) : SpannableString(src) {
+        var silent = false
+
+        override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
+            if (what != null && isLegacy(what)) return
+            super.setSpan(what, start, end, flags)
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : Any?> getSpans(queryStart: Int, queryEnd: Int, kind: Class<T>?): Array<T> {
+            if (silent && kind == android.text.SpanWatcher::class.java) {
+                return java.lang.reflect.Array.newInstance(kind, 0) as Array<T>
+            }
+            return super.getSpans(queryStart, queryEnd, kind)
+        }
+    }
+
+    private class Para(val start: Int, val end: Int) {
+        var lines = IntArray(0)
+        var level = 0
+        var sys: BooleanArray? = null
+        var ws: FloatArray? = null
+        val margin = HashMap<Int, Int>()
+        val gaps = ArrayList<Gap>()
+        val spans = ArrayList<GapSpan>()
+    }
+
+    private class Gap(val start: Int, val end: Int, val px: Float, val fit: Float)
+
+    private data class Key(
+        val width: Int, val size: Float, val face: Typeface?, val scaleX: Float,
+        val bold: Boolean, val skew: Float, val locale: String
+    )
+
+    private var ready = false
+    private var page: PageSpannable? = null
+    private var plans: List<Para> = emptyList()
+    private var key: Key? = null
+
+    init {
+        ready = true
+        isEmojiCompatEnabled = false
+        setSpannableFactory(object : Spannable.Factory() {
+            override fun newSpannable(source: CharSequence): Spannable =
+                if (source is PageSpannable) source else PageSpannable(source)
+        })
+        super.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+        super.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+        if (Build.VERSION.SDK_INT >= 26) super.setJustificationMode(Layout.JUSTIFICATION_MODE_NONE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            lineBreakStyle = LineBreakConfig.LINE_BREAK_STYLE_NONE
+            lineBreakWordStyle = LineBreakConfig.LINE_BREAK_WORD_STYLE_NONE
+        }
+    }
+
+    // 这几项会和逐行补齐叠加,固定为关闭。
+    override fun setBreakStrategy(breakStrategy: Int) = super.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+    override fun setHyphenationFrequency(frequency: Int) = super.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+    override fun setJustificationMode(mode: Int) {
+        if (Build.VERSION.SDK_INT >= 26) super.setJustificationMode(Layout.JUSTIFICATION_MODE_NONE)
+    }
+    override fun setLetterSpacing(letterSpacing: Float) {
+        if (!ready) super.setLetterSpacing(0f)
+    }
+
+    override fun setText(text: CharSequence?, type: TextView.BufferType?) {
+        if (!ready || text.isNullOrEmpty()) {
+            page = null
+            plans = emptyList()
+            key = null
+            super.setText(text, type)
+            return
+        }
+        val p = PageSpannable(text)
+        for (o in p.getSpans(0, p.length, Any::class.java)) {
+            if (o is GapSpan || isLegacy(o)) p.removeSpan(o)
+        }
+        page = p
+        plans = emptyList()
+        key = null
+        val loc = localeOf(text)
+        textLocale = loc
+        // 中日文按整字宽排,关掉字体自带的假名、标点收紧,否则字宽会随相邻字变化。
+        fontFeatureSettings = if (loc.language == "zh" || loc.language == "ja") CJK_FEATURES else null
+        val w = width - compoundPaddingLeft - compoundPaddingRight
+        if (w > 0) planAll(p, w)
+        super.setText(p, TextView.BufferType.SPANNABLE)
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val p = page
+        val w = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
+        val fixed = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY
+        if (p == null || w <= 0 || !fixed) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+        if (key != keyFor(w)) {
+            planAll(p, w)
+            dropLayout()
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        // 逐段核对。只修正不一致的那一段,不影响其他段。
+        var round = 0
+        while (round < 3) {
+            val l = layout ?: return
+            val bad = plans.filter { !matches(l, it) }
+            if (bad.isEmpty()) return
+            p.silent = true
+            try {
+                for (q in bad) refine(p, q, w)
+            } finally {
+                p.silent = false
+            }
+            dropLayout()
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            round++
+        }
+    }
+
+    private fun dropLayout() {
+        if (layout == null) return
+        super.setLetterSpacing(0.01f)
+        super.setLetterSpacing(0f)
+    }
+
+    private fun keyFor(w: Int) = Key(
+        w, paint.textSize, paint.typeface, paint.textScaleX,
+        paint.isFakeBoldText, paint.textSkewX, paint.textLocale.toLanguageTag()
+    )
+
+    private fun matches(l: Layout, p: Para): Boolean {
+        if (p.lines.isEmpty()) return true
+        val first = l.getLineForOffset(p.start)
+        for ((i, s) in p.lines.withIndex()) {
+            if (first + i >= l.lineCount || l.getLineStart(first + i) != s) return false
+        }
+        return l.getLineEnd(first + p.lines.size - 1) >= p.end
+    }
+
+    private fun planAll(t: PageSpannable, w: Int) {
+        key = keyFor(w)
+        t.silent = true
+        try {
+            for (o in t.getSpans(0, t.length, GapSpan::class.java)) t.removeSpan(o)
+            val out = ArrayList<Para>()
+            var s = 0
+            while (s < t.length) {
+                var e = s
+                while (e < t.length && t[e] != '\n') e++
+                if (e > s) {
+                    val p = Para(s, e)
+                    plan(t, p, w)
+                    out.add(p)
+                }
+                s = e + 1
+            }
+            // 全部算完再写入:先写入会拖慢后面段落的查询。
+            for (p in out) attach(t, p)
+            plans = out
+        } finally {
+            t.silent = false
+        }
+    }
+
+    private fun plan(t: PageSpannable, p: Para, w: Int) {
+        for (o in p.spans) t.removeSpan(o)
+        p.spans.clear()
+        p.gaps.clear()
+        p.lines = IntArray(0)
+        if (p.level > 1) return
+        for (a in t.getSpans(p.start, p.end, AlignmentSpan::class.java)) {
+            if (a.alignment != Layout.Alignment.ALIGN_NORMAL) return
+        }
+        if (t.getSpans(p.start, p.end, LeadingMarginSpan::class.java).isNotEmpty()) return
+
+        val s = t.subSequence(p.start, p.end).toString()
+        val n = s.length
+        val ws = p.ws ?: widths(t, p, s).also { p.ws = it }
+        val target = w.toFloat()
+        val sys = p.sys ?: legalBreaks(s).also { p.sys = it }
+        val given = if (p.level == 1) systemBreaks(t, p, w) else null
+
+        var indent = 0
+        while (indent < n && isSpace(s[indent])) indent++
+        val starts = ArrayList<Int>()
+        var i = 0
+        var row = 0
+        while (i < n) {
+            starts.add(p.start + i)
+            var e = n
+            if (given != null) {
+                e = given.getOrElse(row) { n }
+            } else {
+                var x = 0f
+                var j = i
+                while (j < n) {
+                    if (!isSpace(s[j]) && x + ws[j] > target && j > i) break
+                    x += ws[j]
+                    j++
+                }
+                if (j < n) {
+                    var natural = j
+                    while (natural > i && !sys[natural]) natural--
+                    var good = natural
+                    while (good > i && !(sys[good] && allowed(s, good))) good--
+                    e = if (good > maxOf(i, if (i == 0) indent else i)) good else natural
+                    if (e <= i) {
+                        e = j
+                        if (e > i + 1 && Character.isLowSurrogate(s[e])) e--
+                    }
+                }
+            }
+            if (e < n) fill(t, p, s, ws, if (i == 0) indent else i, i, e, target, 1f + (p.margin[i] ?: 0) * paint.textSize * 0.12f)
+            i = e
+            row++
+        }
+        p.lines = starts.toIntArray()
+    }
+
+    /**
+     * 系统断行与计划不一致时,把系统的实际断点记下来再排,直到逐行一致。
+     * 不撤销整段:撤销会让整段退回参差不齐。
+     */
+    private fun refine(t: PageSpannable, p: Para, w: Int) {
+        val sys = p.sys
+        if (sys != null && p.level == 0) {
+            repeat(60) {
+                val real = systemBreaks(t, p, w)
+                val mine = p.lines.drop(1).map { it - p.start } + (p.end - p.start)
+                val k = mine.indices.firstOrNull { real.getOrNull(it) != mine[it] }
+                if (k == null) return
+                val at = if (k == 0) 0 else mine[k - 1]
+                val end = real.getOrNull(k) ?: 0
+                val m = p.margin[at] ?: 0
+                if (end < mine[k] && m < 4) {
+                    // 个别字体在系统断行时量得比绘制时宽,只给这一行多留一点。
+                    p.margin[at] = m + 1
+                } else {
+                    p.margin.remove(at)
+                    if (mine[k] < sys.size - 1) sys[mine[k]] = false
+                    if (end in 1 until sys.size) sys[end] = true
+                }
+                plan(t, p, w)
+                attach(t, p)
+            }
+        }
+        p.level++
+        p.margin.clear()
+        plan(t, p, w)
+        attach(t, p)
+    }
+
+    private fun legalBreaks(s: String): BooleanArray {
+        val out = BooleanArray(s.length + 1)
+        val bi = BreakIterator.getLineInstance(paint.textLocale)
+        bi.setText(s)
+        var b = bi.first()
+        while (b != BreakIterator.DONE) {
+            out[b] = true
+            b = bi.next()
+        }
+        return out
+    }
+
+    /** 把 [from, end) 这一行补到 target。段首缩进、行首第一个字和行末最后一个字不参与:
+     *  字距会分到字的左右两侧,且 Android 15 起行首行末的半份会被系统去掉,
+     *  两端不参与才能让左右两条边在各系统版本上都对齐。
+     */
+    private fun fill(
+        t: PageSpannable, p: Para, s: String, ws: FloatArray,
+        head: Int, from: Int, end: Int, target: Float, spare: Float
+    ) {
+        var v = end
+        while (v > from && isSpace(s[v - 1])) v--
+        var sum = 0f
+        for (k in from until v) sum += ws[k]
+        val slack = target - sum
+        if (slack <= 0.05f) return
+        val body = head + if (head + 1 < v && s[head].isHighSurrogate()) 2 else 1
+        var last = v - 1
+        while (last > body && ws[last] == 0f) last--
+        val em = paint.textSize
+        // 优先只拉开汉字、假名、标点和空格;西文单词内部保持原样。
+        var all = false
+        val soft = BooleanArray(s.length)
+        for (k in body until last) {
+            // 破折号紧跟标点时,字形由前面的标点决定,必须和它留在同一段里,否则会变成窄的西文破折号。
+            soft[k] = flexible(s[k]) || s[k] in SOLID && k > body && soft[k - 1] && !isIdeograph(s[k - 1])
+        }
+        var cnt = (body until last).count { ws[it] > 0f && soft[it] }
+        if (cnt == 0 || slack / cnt > em * 0.4f) {
+            all = true
+            cnt = (body until last).count { ws[it] > 0f }
+        }
+        if (cnt == 0) return
+        var gap = slack / cnt
+        // 后面是放不下的长单词或网址时,拉得太开反而难看,保持自然宽度。
+        val latin = end < s.length && s[end].code < 0x250
+        if (gap > em * (if (latin) 1f else 2f)) return
+        val runs = ArrayList<IntArray>()
+        var a = -1
+        for (k in body..last) {
+            val on = k < last && (ws[k] == 0f && a >= 0 || ws[k] > 0f && (all || soft[k]))
+            if (on && a < 0) a = k
+            if (!on && a >= 0) {
+                runs.add(intArrayOf(a, k))
+                a = -1
+            }
+        }
+        // 加了字距后,字体的连字和字偶距会变,按实际要画的样子重新量,把误差收掉。
+        val real = lineWidth(t, p, s, from, v, runs)
+        gap += (target - real - gap * cnt) / cnt
+        if (gap <= 0f) return
+        for (q in runs) p.gaps.add(Gap(p.start + q[0], p.start + q[1], gap, gap - spare / cnt))
+    }
+
+    private fun attach(t: PageSpannable, p: Para) {
+        for (g in p.gaps) {
+            val sp = GapSpan(g.px, g.fit)
+            t.setSpan(sp, g.start, g.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            p.spans.add(sp)
+        }
+    }
+
+    /**
+     * 一行加字距后的底宽,不含字距本身。
+     * 只要字距不为 0,系统就会关闭连字,所以用极小的字距来量;
+     * 不直接用真实字距量,是因为 Android 15 会去掉一段文字首尾的字距,结果和排版时不同。
+     */
+    private fun lineWidth(t: Spanned, p: Para, s: String, from: Int, end: Int, runs: List<IntArray>): Float {
+        val tp = TextPaint(paint)
+        var sum = 0f
+        fun part(a: Int, b: Int, spaced: Boolean) {
+            var x = a
+            while (x < b) {
+                val e = minOf(b, t.nextSpanTransition(p.start + x, p.start + b, MetricAffectingSpan::class.java) - p.start)
+                tp.set(paint)
+                for (m in t.getSpans(p.start + x, p.start + e, MetricAffectingSpan::class.java)) {
+                    if (m !is GapSpan) m.updateMeasureState(tp)
+                }
+                tp.letterSpacing = if (spaced) 0.00001f else 0f
+                val out = FloatArray(e - x)
+                tp.getTextWidths(s, x, e, out)
+                sum += out.sum()
+                x = e
+            }
+        }
+        var at = from
+        for (q in runs) {
+            part(at, q[0], false)
+            part(q[0], q[1], true)
+            at = q[1]
+        }
+        part(at, end, false)
+        return sum
+    }
+
+    /** 按实际字体、粗斜体、相对字号逐段量出每个字的宽度。 */
+    private fun widths(t: Spanned, p: Para, s: String): FloatArray {
+        val out = FloatArray(s.length)
+        val tp = TextPaint(paint)
+        var a = p.start
+        while (a < p.end) {
+            val e = t.nextSpanTransition(a, p.end, MetricAffectingSpan::class.java)
+            tp.set(paint)
+            tp.letterSpacing = 0f
+            for (m in t.getSpans(a, e, MetricAffectingSpan::class.java)) m.updateMeasureState(tp)
+            val part = FloatArray(e - a)
+            tp.getTextWidths(s, a - p.start, e - p.start, part)
+            part.copyInto(out, a - p.start)
+            a = e
+        }
+        return out
+    }
+
+    private fun systemBreaks(t: Spanned, p: Para, w: Int): List<Int> {
+        val l = StaticLayout.Builder.obtain(t, p.start, p.end, paint, w)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .build()
+        return (0 until l.lineCount).map { l.getLineEnd(it) - p.start }
+    }
+
+    companion object {
+        private const val CJK_FEATURES = "'kern' 0, 'palt' 0, 'halt' 0, 'chws' 0"
+
+        // 不放行首:中日文收尾标点、小假名、长音、叠字符号。
+        private const val NO_HEAD =
+            "，。、．；：！？,.;:!?）】》〉」』〕〗〙〛］｝)]}>»›”’〞〟" +
+                "·・‧～〜%％‰℃°′″‼⁇⁈⁉ー゛゜ヽヾゝゞ々〻" +
+                "ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ"
+
+        // 不放行尾:起始括号和引号。
+        private const val NO_TAIL = "（【《〈「『〔〖〘〚［｛([{<«‹“‘〝"
+
+        // 连用时不能拆开,也不能拉开。
+        private const val SOLID = "—―…‥⸺─"
+
+        /**
+         * 按正文内容选断行语言,不跟随系统界面语言。
+         * 界面是英文时,系统会把“”当西文引号,前后都不许断行,整行会缺好几个字。
+         */
+        private fun localeOf(t: CharSequence): Locale {
+            var kana = 0
+            var han = 0
+            for (i in 0 until minOf(t.length, 20000)) {
+                val c = t[i]
+                if (c in '\u3041'..'\u30FA') kana++
+                else if (c in '\u3400'..'\u9FFF') han++
+            }
+            val ui = Locale.getDefault()
+            return when {
+                kana * 10 > kana + han -> Locale.JAPAN
+                han == 0 || ui.language == "zh" -> ui
+                else -> Locale.SIMPLIFIED_CHINESE
+            }
+        }
+
+        private fun allowed(s: String, at: Int): Boolean {
+            if (at <= 0 || at >= s.length) return true
+            var k = at - 1
+            while (k > 0 && isSpace(s[k])) k--
+            if (s[at] in NO_HEAD || s[k] in NO_TAIL) return false
+            if (s[at] in SOLID) {
+                if (s[at - 1] in SOLID) return false
+                // Android 15 起,系统断行和绘制对“标点+破折号”的宽度算法不同,不在这里换行。
+                if (Build.VERSION.SDK_INT >= 35 && !isIdeograph(s[at - 1])) return false
+            }
+            return true
+        }
+
+        private fun isIdeograph(c: Char) = c in '\u3400'..'\u9FFF' || c in '\u3041'..'\u30FA' || c.isLetterOrDigit()
+
+        private fun isSpace(c: Char) = c == ' ' || c == '\u3000' || c == '\t' || c == '\u1680' ||
+            (c in '\u2000'..'\u200A' && c != '\u2007') || c == '\u205F'
+
+        private fun flexible(c: Char): Boolean {
+            if (c in SOLID) return false
+            return isSpace(c) || c == '\u00A0' || c in '\u2E80'..'\uD7FF' || c in '\uF900'..'\uFAFF' ||
+                c in '\uFE30'..'\uFE4F' || c in '\uFF00'..'\uFFEF' || c.isSurrogate() || c in "“”‘’·"
+        }
+
+        private fun isLegacy(o: Any): Boolean = o is ScaleXSpan ||
+            (o is MetricAffectingSpan && o !is GapSpan && o.javaClass.name.startsWith("com.nena.readaloud."))
+    }
+}
