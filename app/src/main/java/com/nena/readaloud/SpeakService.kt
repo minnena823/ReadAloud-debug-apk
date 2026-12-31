@@ -292,7 +292,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             }
             val pi = PendingIntent.getActivity(this, 77, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "lock_fsi") else Notification.Builder(this)
-            b.setSmallIcon(R.drawable.ic_stat_logo).setContentTitle(book?.title ?: "朗读").setFullScreenIntent(pi, true)
+            b.setSmallIcon(R.drawable.ic_stat_vleaf).setContentTitle(book?.title ?: "朗读").setFullScreenIntent(pi, true)
                 .setContentIntent(pi).setAutoCancel(true).setCategory(Notification.CATEGORY_ALARM)
             nm.notify(78, b.build())
             handler.postDelayed({ nm.cancel(78) }, 5000)
@@ -358,8 +358,8 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, if (SettingsHub.statusIcon(this)) CH else CH_MIN) else Notification.Builder(this)
         val fav = book?.favorite == true
         val bar = SettingsHub.notifBar(this)
-        b.setSmallIcon(R.drawable.ic_stat_logo)
-            .setColor(0xFF1F7A6D.toInt())
+        b.setSmallIcon(R.drawable.ic_stat_vleaf)
+            .setColor(0xFF1B1B1B.toInt())
             .setContentTitle(book?.title ?: "朗读")
             .setContentText(if (showAuthor()) (book?.author ?: "") else "")
             .setContentIntent(open)

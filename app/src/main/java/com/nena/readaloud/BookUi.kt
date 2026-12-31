@@ -44,6 +44,50 @@ object BookUi {
             star.background = null
             more.background = null
         }
+        // 网格视图:图标的可见左右边与上方文字的左右边对齐;有封面图时图标带圆底,两侧对称
+        val card = star.parent as? FrameLayout ?: return
+        val tile = card.findViewById<TextView>(R.id.tile)
+        val d = card.resources.displayMetrics.density
+        var left = 8 * d
+        var right = 8 * d
+        if (grid && !hasCover && tile != null && tile.visibility == View.VISIBLE) {
+            left = 8 * d + tile.paddingLeft - 6.5f * d
+            right = 8 * d + tile.paddingRight - 12.9f * d
+        }
+        (star.layoutParams as FrameLayout.LayoutParams).let {
+            it.leftMargin = left.toInt()
+            star.layoutParams = it
+        }
+        (more.layoutParams as FrameLayout.LayoutParams).let {
+            it.rightMargin = right.toInt()
+            more.layoutParams = it
+        }
+    }
+
+    /**
+     * 封面预览字:文字框宽度取整数个字宽,左右留白相等,所以框在卡片里居中、字从框左边排到右边。
+     * 行数按真实行高量出来,放不下的整行省略,不会只露半行。卡片高度需要先设好。
+     */
+    private fun fitTile(ctx: Context, card: View, tile: TextView, inset: Int, title: String) {
+        val em = tile.textSize
+        val boxW = (ctx.resources.displayMetrics.widthPixels - ctx.dp(24)) / 3 - ctx.dp(16) - inset * 2
+        val n = ((boxW - ctx.dp(14) - 2) / em).toInt().coerceAtLeast(1)
+        val pad = ((boxW - n * em - 2) / 2f).toInt().coerceAtLeast(0)
+        val top = ctx.dp(9)
+        tile.setPadding(pad, top, pad, 0)
+        tile.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+        tile.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        tile.maxLines = 30
+        tile.text = title
+        tile.measure(
+            View.MeasureSpec.makeMeasureSpec(boxW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val l = tile.layout ?: return
+        val room = card.layoutParams.height - inset * 2 - top - ctx.dp(31)
+        var lines = 0
+        while (lines < l.lineCount && l.getLineBottom(lines) <= room) lines++
+        tile.maxLines = lines.coerceAtLeast(1)
     }
 
     fun bindBook(
@@ -68,11 +112,16 @@ object BookUi {
             tile.gravity = Gravity.TOP or Gravity.START
             tile.setTextColor(if (Prefs.night) 0xFF9A9A9A.toInt() else 0xFF8A8A8A.toInt())
             tile.textSize = if (grid) 13f else 8f
-            tile.maxLines = if (grid) 4 else 3
             tile.ellipsize = android.text.TextUtils.TruncateAt.END
             tile.setLineSpacing(0f, 1.2f)
-            tile.setPadding(ctx.dp(if (grid) 9 else 3), ctx.dp(if (grid) 9 else 4), ctx.dp(if (grid) 8 else 3), ctx.dp(4))
-            tile.text = b.title
+            tile.textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+            if (grid) {
+                fitTile(ctx, card, tile, inset, b.title)
+            } else {
+                tile.maxLines = 3
+                tile.setPadding(ctx.dp(3), ctx.dp(4), ctx.dp(3), ctx.dp(4))
+                tile.text = b.title
+            }
         }
     }
 

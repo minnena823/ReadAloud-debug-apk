@@ -108,6 +108,9 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private inner class DashDrawable : Drawable() {
         var ranges: List<IntArray> = emptyList()
+
+        /** 墨水屏模式下正在朗读的句子 */
+        var cur: IntArray? = null
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         init {
@@ -118,24 +121,43 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
         override fun draw(c: Canvas) {
             val l = txt.layout ?: return
-            if (ranges.isEmpty()) return
+            val now = cur
+            if (ranges.isEmpty() && now == null) return
+            if (eink()) {
+                paint.color = Themes.cur().fg
+                paint.strokeWidth = dp(1).toFloat()
+                paint.pathEffect = null
+                // 想法是双线,第一条与朗读下划线在同一高度
+                if (now != null) lines(c, l, listOf(now), dp(3))
+                lines(c, l, ranges, dp(3))
+                lines(c, l, ranges, dp(6))
+                return
+            }
+            paint.color = 0xFFB39DDB.toInt()
             paint.strokeWidth = dp(1).toFloat() * 1.3f
             paint.pathEffect = DashPathEffect(floatArrayOf(dp(4).toFloat(), dp(3).toFloat()), 0f)
+            lines(c, l, ranges, dp(3))
+        }
+
+        private fun lines(c: Canvas, l: android.text.Layout, list: List<IntArray>, dy: Int) {
             val ox = txt.totalPaddingLeft.toFloat()
             val oy = txt.totalPaddingTop.toFloat()
-            for (r in ranges) {
+            for (r in list) {
                 val a = r[0].coerceIn(0, txt.length())
                 val b = r[1].coerceIn(0, txt.length())
                 if (b <= a) continue
                 val la = l.getLineForOffset(a)
                 val lb = l.getLineForOffset(b)
                 for (line in la..lb) {
-                    val s = if (line == la) a else l.getLineStart(line)
+                    var s = if (line == la) a else l.getLineStart(line)
                     val e = if (line == lb) b else l.getLineEnd(line)
+                    // 段首空格和段间空行不画线
+                    while (s < e && txt.text[s].isWhitespace()) s++
+                    if (s >= e) continue
                     val x1 = l.getPrimaryHorizontal(s)
                     val x2 = if (e >= l.getLineEnd(line) - 1 && line != lb) l.getLineRight(line) else l.getPrimaryHorizontal(e)
                     if (x2 <= x1) continue
-                    val y = l.getLineBaseline(line) + dp(3) + oy
+                    val y = l.getLineBaseline(line) + dy + oy
                     c.drawLine(x1 + ox, y, x2 + ox, y, paint)
                 }
             }
@@ -303,7 +325,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             if (center) b.setSpan(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_CENTER), pStart, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             val gs = b.length
             b.append('\n')
-            b.setSpan(RelativeSizeSpan(0.8f), gs, gs + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            b.setSpan(RelativeSizeSpan(Prefs.paraGap.coerceIn(0.01f, 3f)), gs, gs + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             plain += p.length + 1
         }
         ReaderGrid.apply(txt, pr)
@@ -350,6 +372,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val sp = spannable ?: return
         curSpan?.let { sp.removeSpan(it) }
         curSpan = null
+        if (dash.cur != null) {
+            dash.cur = null
+            txt.invalidate()
+        }
         val s = svc ?: return
         if (!started) return
         val p = s.para
@@ -357,12 +383,23 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val rs = Sent.ranges(s.paras[p])
         val r = rs.getOrNull(s.sent.coerceIn(0, rs.size - 1)) ?: return
         if (r.isEmpty()) return
+        if (eink()) {
+            dash.cur = intArrayOf(ds[p] + r.first, ds[p] + r.last + 1)
+            txt.invalidate()
+            return
+        }
         val span = ForegroundColorSpan(if (Prefs.night) 0xFF7AB8FF.toInt() else 0xFF1565C0.toInt())
         sp.setSpan(span, ds[p] + r.first, ds[p] + r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         curSpan = span
     }
 
+    private fun eink(): Boolean = SettingsHub.eink(this)
+
     private fun turnChapter(dir: Int, action: () -> Unit) {
+        if (eink()) {
+            action()
+            return
+        }
         val w = scroll.width
         val h = scroll.height
         val root = window.decorView as? FrameLayout
@@ -417,7 +454,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         val d = ds[p] + r.first
         val y = l.getLineTop(l.getLineForOffset(d.coerceIn(0, txt.length()))) + txt.paddingTop
         if (y < scroll.scrollY + dp(40) || y > scroll.scrollY + scroll.height * 0.7f) {
-            scroll.smoothScrollTo(0, (y - scroll.height / 4).coerceAtLeast(0))
+            val to = (y - scroll.height / 4).coerceAtLeast(0)
+            if (eink()) scroll.scrollTo(0, to) else scroll.smoothScrollTo(0, to)
         }
     }
 
@@ -742,12 +780,20 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             false
         }
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                if (!auto) return false
+                if (autoRun) pauseAuto() else resumeAuto()
+                return true
+            }
+
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (auto) return true
                 onTap(e.x, e.y)
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (auto) return true
                 swallow = true
                 clearSearch()
                 readAt(e.x, e.y)
@@ -756,7 +802,9 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         })
         txt.setOnTouchListener { _, e ->
             gd.onTouchEvent(e)
-            if (swallow) {
+            if (auto) {
+                true
+            } else if (swallow) {
                 if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) swallow = false
                 true
             } else {
@@ -768,7 +816,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         applyBright()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (searchActive) {
+                if (auto) {
+                    if (autoRun) pauseAuto()
+                    else Toast.makeText(this@ReaderActivity, "点「退出自动阅读」可退出", Toast.LENGTH_SHORT).show()
+                } else if (searchActive) {
                     clearSearch()
                 } else if (menuShown) {
                     showMenu(false)
@@ -864,6 +915,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         if (playing) {
             started = true
             if (searchActive) clearSearch()
+            if (autoRun) pauseAuto()
         }
         bPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         tvRate.text = String.format("%.1fx", Prefs.rate)
@@ -896,6 +948,17 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private fun applyStyle() {
         val th = Themes.cur()
+        // 上、下间距是正文区域外的固定留白,翻到哪里都看得到;章首、章末另有一段内留白
+        (scroll.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+            val t = dp(Prefs.padTop)
+            val b = dp(Prefs.padBottom)
+            if (it.topMargin != t || it.bottomMargin != b) {
+                it.topMargin = t
+                it.bottomMargin = b
+                scroll.layoutParams = it
+            }
+        }
+        txt.setPadding(dp(Prefs.padSide), dp(36), dp(Prefs.padSide), dp(108))
         txt.typeface = Fonts.typeface(this)
         txt.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
         txt.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
@@ -948,7 +1011,184 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
 
     private fun openSettings() {
         clearSearch()
-        SettingsUi.show(this, { rebuildKeepPos() }, { pickFont.launch(arrayOf("*/*")) })
+        SettingsUi.show(this, { rebuildKeepPos() }, { pickFont.launch(arrayOf("*/*")) }, { enterAuto() })
+    }
+
+    // ---------- 自动阅读 ----------
+    private var auto = false
+    private var autoRun = false
+    private var autoPanel: LinearLayout? = null
+    private var autoY = 0f
+    private var autoLast = 0L
+    private var autoWait = 0L
+
+    /** 每秒滚动的像素:4 到 80dp,低速段分得更细 */
+    private fun autoPx(): Float {
+        val k = Prefs.autoSpeed.coerceIn(0, 100) / 100f
+        return (4f + 76f * k * k) * resources.displayMetrics.density
+    }
+
+    private val autoTick = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(t: Long) {
+            if (!autoRun) return
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+            val now = t / 1000000L
+            val dt = if (autoLast == 0L) 0f else (now - autoLast).coerceIn(0L, 100L) / 1000f
+            autoLast = now
+            if (svc?.content == null || txt.layout == null) return
+            if (scroll.held) {
+                autoY = scroll.scrollY.toFloat()
+                autoWait = 0L
+                return
+            }
+            val max = (txt.height - scroll.height).coerceAtLeast(0)
+            if (scroll.scrollY >= max) {
+                // 已到章末:留出读完最后半屏的时间再翻到下一章
+                if (autoWait == 0L) {
+                    val left = minOf(txt.layout.height, scroll.height) * 0.5f
+                    autoWait = now + (left / autoPx() * 1000f).toLong().coerceIn(1500L, 45000L)
+                } else if (now >= autoWait) nextAuto()
+                return
+            }
+            if (eink()) {
+                val l = txt.layout
+                val y = scroll.scrollY
+                val line = l.getLineForVertical(y + scroll.height - txt.paddingTop)
+                var to = l.getLineTop(line) + txt.paddingTop
+                if (to <= y) to = y + scroll.height
+                if (autoWait == 0L) autoWait = now + ((to - y) / autoPx() * 1000f).toLong().coerceAtLeast(1500L)
+                else if (now >= autoWait) {
+                    scroll.scrollTo(0, to)
+                    autoWait = 0L
+                }
+                return
+            }
+            autoWait = 0L
+            if (abs(scroll.scrollY - autoY) > 2f) autoY = scroll.scrollY.toFloat()
+            autoY += autoPx() * dt
+            scroll.scrollTo(0, autoY.toInt())
+        }
+    }
+
+    private fun nextAuto() {
+        autoWait = 0L
+        val s = svc ?: return
+        val cnt = s.content?.count ?: 0
+        if (s.chapter + 1 >= cnt) {
+            exitAuto()
+            Toast.makeText(this, "已经读到最后", Toast.LENGTH_SHORT).show()
+            return
+        }
+        turnChapter(1) { s.gotoChapter(s.chapter + 1) }
+    }
+
+    private fun askPauseSpeech(go: () -> Unit) {
+        val s = svc
+        if (s == null || !s.playing) {
+            go()
+            return
+        }
+        AlertDialog.Builder(this).setMessage("正在朗读,是否暂停朗读并进入自动阅读?")
+            .setPositiveButton("是") { _, _ ->
+                if (s.playing) s.pause()
+                go()
+            }
+            .setNegativeButton("否", null).show()
+    }
+
+    private fun enterAuto() = askPauseSpeech {
+        clearSearch()
+        showMenu(false)
+        auto = true
+        runAuto()
+        Toast.makeText(this, "自动阅读中,点击屏幕可暂停", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resumeAuto() = askPauseSpeech { if (auto) runAuto() }
+
+    private fun runAuto() {
+        autoPanel?.let { (rootView as ViewGroup).removeView(it) }
+        autoPanel = null
+        autoLast = 0L
+        autoWait = 0L
+        autoY = scroll.scrollY.toFloat()
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!autoRun) {
+            autoRun = true
+            android.view.Choreographer.getInstance().postFrameCallback(autoTick)
+        }
+    }
+
+    private fun stopAutoRun() {
+        autoRun = false
+        android.view.Choreographer.getInstance().removeFrameCallback(autoTick)
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun exitAuto() {
+        stopAutoRun()
+        auto = false
+        autoPanel?.let { (rootView as ViewGroup).removeView(it) }
+        autoPanel = null
+    }
+
+    private fun pauseAuto() {
+        if (!auto) return
+        stopAutoRun()
+        if (autoPanel != null) return
+        val night = Prefs.night
+        val pb = if (night) 0xFF1E1E1E.toInt() else 0xFFFFFFFF.toInt()
+        val pf = if (night) 0xFFCCCCCC.toInt() else 0xFF333333.toInt()
+        fun tv(t: String, size: Float, c: Int): TextView {
+            val v = TextView(this)
+            v.text = t
+            v.textSize = size
+            v.setTextColor(c)
+            return v
+        }
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.isClickable = true
+        box.elevation = dp(8).toFloat()
+        val rr = dp(20).toFloat()
+        val g = android.graphics.drawable.GradientDrawable()
+        g.setColor(pb)
+        g.cornerRadii = floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)
+        box.background = g
+        box.setPadding(dp(20), dp(16), dp(20), dp(10))
+        val hint = tv("已暂停,点击屏幕继续", 13f, Pal.sub)
+        hint.gravity = Gravity.CENTER
+        box.addView(hint, LinearLayout.LayoutParams(-1, -2))
+        val row = LinearLayout(this)
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, dp(14), 0, dp(14))
+        row.addView(tv("速度", 14f, pf))
+        val sb = SeekBar(this)
+        sb.max = 100
+        sb.progress = Prefs.autoSpeed
+        sb.progressTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        sb.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        row.addView(sb, LinearLayout.LayoutParams(0, -2, 1f))
+        val num = tv(Prefs.autoSpeed.toString(), 14f, pf)
+        num.gravity = Gravity.END
+        row.addView(num, LinearLayout.LayoutParams(dp(30), -2))
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(x: SeekBar?, p: Int, fromUser: Boolean) {
+                num.text = p.toString()
+                if (fromUser) Prefs.autoSpeed = p
+            }
+
+            override fun onStartTrackingTouch(x: SeekBar?) {}
+            override fun onStopTrackingTouch(x: SeekBar?) {}
+        })
+        box.addView(row)
+        val out = tv("退出自动阅读", 15f, Pal.accent)
+        out.gravity = Gravity.CENTER
+        out.setPadding(0, dp(12), 0, dp(12))
+        out.setOnClickListener { exitAuto() }
+        box.addView(out, LinearLayout.LayoutParams(-1, -2))
+        (rootView as ViewGroup).addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        autoPanel = box
     }
 
     private fun importFont(uri: Uri) {
@@ -1387,10 +1627,15 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     override fun onResume() {
         super.onResume()
         if (this::book.isInitialized) Tracker.readStart(book.id)
+        if (this::book.isInitialized && ps.isNotEmpty()) {
+            applyAnnotations()
+            markCurrent()
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        if (autoRun) pauseAuto()
         Tracker.readStop()
         SpeakCfg.commit(this)
         if (!this::book.isInitialized) return

@@ -264,10 +264,16 @@ object Prefs {
 
     fun init(c: Context) {
         sp = c.applicationContext.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+        if (!sp.getBoolean("def22", false)) {
+            // 旧版曾自动写入「字号 18、行距 1.8」,不是用户自己选的,换成新的默认值
+            val e = sp.edit().putBoolean("def22", true)
+            if (sp.getInt("font", 0) == 18 && Math.abs(sp.getFloat("lineSp", 0f) - 1.8f) < 0.01f) e.remove("lineSp")
+            e.apply()
+        }
     }
 
     var font: Int
-        get() = sp.getInt("font", 20)
+        get() = sp.getInt("font", 18)
         set(v) { sp.edit().putInt("font", v).apply() }
     var rate: Float
         get() = sp.getFloat("rate", 1.0f)
@@ -313,8 +319,38 @@ object Prefs {
         get() = sp.getFloat("bright", -1f)
         set(v) { sp.edit().putFloat("bright", v).apply() }
     var lineSp: Float
-        get() = sp.getFloat("lineSp", 1.5f)
+        get() = sp.getFloat("lineSp", 1.7f)
         set(v) { sp.edit().putFloat("lineSp", v).apply() }
+    var paraGap: Float
+        get() = sp.getFloat("paraGap", DEF_PARA_GAP)
+        set(v) { sp.edit().putFloat("paraGap", v).apply() }
+    var padTop: Int
+        get() = sp.getInt("padTop", DEF_PAD_TOP)
+        set(v) { sp.edit().putInt("padTop", v).apply() }
+    var padBottom: Int
+        get() = sp.getInt("padBottom", DEF_PAD_BOTTOM)
+        set(v) { sp.edit().putInt("padBottom", v).apply() }
+    var padSide: Int
+        get() = sp.getInt("padSide", DEF_PAD_SIDE)
+        set(v) { sp.edit().putInt("padSide", v).apply() }
+    var autoSpeed: Int
+        get() = sp.getInt("autoSpeed", 25)
+        set(v) { sp.edit().putInt("autoSpeed", v).apply() }
+
+    const val DEF_LINE = 1.7f
+    const val DEF_PARA_GAP = 0.8f
+    const val DEF_PAD_TOP = 12
+    const val DEF_PAD_BOTTOM = 12
+    const val DEF_PAD_SIDE = 22
+
+    fun resetSpacing() {
+        lineSp = DEF_LINE
+        paraGap = DEF_PARA_GAP
+        padTop = DEF_PAD_TOP
+        padBottom = DEF_PAD_BOTTOM
+        padSide = DEF_PAD_SIDE
+    }
+
     var indent: Boolean
         get() = sp.getBoolean("indent", true)
         set(v) { sp.edit().putBoolean("indent", v).apply() }
@@ -399,7 +435,7 @@ fun Context.setBars(color: Int, lightIcons: Boolean) {
 }
 
 object Fonts {
-    val names = listOf("系统默认", "宋体风格(衬线)", "黑体风格(细)", "手写风格", "等宽")
+    val names = listOf("默认", "宋体", "黑体", "手写", "等宽")
 
     fun typeface(ctx: Context): android.graphics.Typeface {
         val i = Prefs.fontIdx

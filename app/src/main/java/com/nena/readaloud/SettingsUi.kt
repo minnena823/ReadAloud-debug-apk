@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -81,34 +80,107 @@ object SettingsUi {
         return row
     }
 
-    fun show(act: AppCompatActivity, onChange: () -> Unit, pickFont: (() -> Unit)?) {
+    private fun cell(act: AppCompatActivity): LinearLayout {
+        val l = LinearLayout(act)
+        l.gravity = Gravity.CENTER_VERTICAL
+        l.minimumHeight = act.dp(34)
+        return l
+    }
+
+    /** 左右各占一半的一行,两列在整个面板里上下对齐 */
+    private fun pair(act: AppCompatActivity, left: View, right: View): LinearLayout {
+        val r = LinearLayout(act)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(0, act.dp(12), 0, 0)
+        r.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
+        return r
+    }
+
+    private fun switchCell(act: AppCompatActivity, name: String, on: Boolean, change: (Boolean) -> Unit): LinearLayout {
+        val l = cell(act)
+        l.addView(label(act, name))
+        val sw = SwitchCompat(act)
+        sw.isChecked = on
+        sw.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
+        sw.setOnCheckedChangeListener { _, v -> change(v) }
+        l.addView(sw, LinearLayout.LayoutParams(-2, -2).also { it.leftMargin = act.dp(8) })
+        return l
+    }
+
+    /** 字体选项:每行四个等宽格子,全部直接可见 */
+    fun fontGrid(act: AppCompatActivity, onPick: () -> Unit, importFont: (() -> Unit)?): LinearLayout {
+        val box = LinearLayout(act)
+        box.orientation = LinearLayout.VERTICAL
+        fun render() {
+            box.removeAllViews()
+            val items = ArrayList<Pair<String, () -> Unit>>()
+            val names = ArrayList(Fonts.names)
+            if (Prefs.fontFile.isNotEmpty()) names.add("自定义")
+            for ((i, n) in names.withIndex()) items.add(Pair(n) {
+                Prefs.fontIdx = i
+                onPick()
+                render()
+            })
+            if (importFont != null) items.add(Pair("导入", importFont))
+            for (start in items.indices step 4) {
+                val line = LinearLayout(act)
+                for (i in start until start + 4) {
+                    val lp = LinearLayout.LayoutParams(0, -2, 1f)
+                    if (i > start) lp.leftMargin = act.dp(8)
+                    val it0 = items.getOrNull(i)
+                    if (it0 == null) {
+                        line.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f).also { it.leftMargin = lp.leftMargin })
+                        continue
+                    }
+                    val p = pill(act, it0.first, i < names.size && Prefs.fontIdx == i, it0.second)
+                    p.maxLines = 1
+                    p.setPadding(act.dp(4), act.dp(7), act.dp(4), act.dp(7))
+                    line.addView(p, lp)
+                }
+                box.addView(line, LinearLayout.LayoutParams(-1, -2).also { if (start > 0) it.topMargin = act.dp(8) })
+            }
+        }
+        render()
+        return box
+    }
+
+    fun show(act: AppCompatActivity, onChange: () -> Unit, pickFont: (() -> Unit)?, auto: (() -> Unit)? = null) {
         val (dlg, box) = container(act)
 
-        val r1 = LinearLayout(act)
-        r1.orientation = LinearLayout.HORIZONTAL
-        r1.addView(stepper(act, "字号", { Prefs.font.toString() }, {
+        val size = stepper(act, "字号", { Prefs.font.toString() }, {
             Prefs.font = (Prefs.font - 1).coerceAtLeast(12)
             onChange()
         }, {
             Prefs.font = (Prefs.font + 1).coerceAtMost(48)
             onChange()
-        }), LinearLayout.LayoutParams(0, -2, 1f))
-        r1.addView(stepper(act, "行距", { String.format("%.1f", Prefs.lineSp) }, {
+        })
+        val line = stepper(act, "行距", { String.format("%.1f", Prefs.lineSp) }, {
             Prefs.lineSp = (Prefs.lineSp - 0.1f).coerceAtLeast(1.0f)
             onChange()
         }, {
             Prefs.lineSp = (Prefs.lineSp + 0.1f).coerceAtMost(2.6f)
             onChange()
-        }), LinearLayout.LayoutParams(0, -2, 1f))
-        box.addView(r1)
+        })
+        box.addView(pair(act, size, line).also { it.setPadding(0, 0, 0, 0) })
+
+        val styles = switchCell(act, "显示文字样式", SettingsHub.textStyles(act)) { on ->
+            SettingsHub.setTextStyles(act, on)
+            onChange()
+        }
+        val more = cell(act)
+        more.addView(pill(act, "更多间距 ›", false) {
+            dlg.dismiss()
+            spacing(act, onChange)
+        })
+        box.addView(pair(act, styles, more))
 
         val r2 = LinearLayout(act)
         r2.orientation = LinearLayout.HORIZONTAL
         r2.gravity = Gravity.CENTER_VERTICAL
-        r2.setPadding(0, act.dp(16), 0, 0)
+        r2.setPadding(0, act.dp(14), 0, 0)
         r2.addView(label(act, "背景"))
         val cur = if (Prefs.night) 5 else Prefs.theme.coerceIn(0, 4)
-        val circles = ArrayList<View>()
         for ((i, th) in Themes.list.withIndex()) {
             val v = View(act)
             val g = GradientDrawable()
@@ -130,68 +202,36 @@ object SettingsUi {
                 dlg.dismiss()
             }
             r2.addView(v)
-            circles.add(v)
         }
         box.addView(r2)
 
         val r3 = LinearLayout(act)
         r3.orientation = LinearLayout.HORIZONTAL
-        r3.gravity = Gravity.CENTER_VERTICAL
-        r3.setPadding(0, act.dp(16), 0, 0)
-        r3.addView(label(act, "字体"))
-        val hs = HorizontalScrollView(act)
-        hs.isHorizontalScrollBarEnabled = false
-        val chips = LinearLayout(act)
-        chips.orientation = LinearLayout.HORIZONTAL
-        hs.addView(chips)
-        r3.addView(hs, LinearLayout.LayoutParams(0, -2, 1f).also { it.leftMargin = act.dp(12) })
-        fun renderFonts() {
-            chips.removeAllViews()
-            val names = ArrayList(Fonts.names)
-            if (Prefs.fontFile.isNotEmpty()) names.add("自定义")
-            for ((i, n) in names.withIndex()) {
-                val c = pill(act, n.substringBefore("("), Prefs.fontIdx == i) {
-                    Prefs.fontIdx = i
-                    onChange()
-                    renderFonts()
-                }
-                val lp = LinearLayout.LayoutParams(-2, -2)
-                lp.rightMargin = act.dp(8)
-                chips.addView(c, lp)
-            }
-            if (pickFont != null) {
-                val c = pill(act, "导入字体+", false) {
-                    dlg.dismiss()
-                    pickFont()
-                }
-                chips.addView(c)
+        r3.setPadding(0, act.dp(14), 0, 0)
+        r3.addView(label(act, "字体").also { it.setPadding(0, act.dp(7), 0, 0) })
+        val imp: (() -> Unit)? = if (pickFont == null) null else {
+            {
+                dlg.dismiss()
+                pickFont()
             }
         }
-        renderFonts()
+        r3.addView(fontGrid(act, onChange, imp), LinearLayout.LayoutParams(0, -2, 1f).also { it.leftMargin = act.dp(12) })
         box.addView(r3)
 
-        val r4 = LinearLayout(act)
-        r4.orientation = LinearLayout.HORIZONTAL
-        r4.gravity = Gravity.CENTER_VERTICAL
-        r4.setPadding(0, act.dp(16), 0, 0)
-        val lcol = LinearLayout(act)
-        lcol.gravity = Gravity.CENTER_VERTICAL
-        lcol.addView(label(act, "段首缩进"))
-        r4.addView(lcol, LinearLayout.LayoutParams(0, -2, 1f))
-        val sw = SwitchCompat(act)
-        sw.isChecked = Prefs.indent
-        sw.thumbTintList = android.content.res.ColorStateList.valueOf(Pal.accent)
-        sw.setOnCheckedChangeListener { _, on ->
+        val ind = switchCell(act, "段首缩进", Prefs.indent) { on ->
             Prefs.indent = on
             onChange()
         }
-        lcol.addView(sw, LinearLayout.LayoutParams(-2, -2).also { it.leftMargin = act.dp(10) })
-        val slp = sleepBlock(act)
-        slp.orientation = LinearLayout.HORIZONTAL
-        slp.gravity = Gravity.CENTER_VERTICAL
-        slp.setPadding(0, 0, 0, 0)
-        (slp.getChildAt(0) as TextView).setPadding(0, 0, act.dp(10), 0)
-        r4.addView(slp, LinearLayout.LayoutParams(0, -2, 1f).also { it.leftMargin = act.dp(10) })
+        box.addView(pair(act, ind, timerCell(act)))
+
+        val r5 = LinearLayout(act)
+        r5.gravity = Gravity.CENTER_VERTICAL
+        r5.setPadding(0, act.dp(12), 0, 0)
+        if (auto != null) r5.addView(pill(act, "自动翻页", false) {
+            dlg.dismiss()
+            auto()
+        })
+        r5.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
         val b1 = label(act, "朗读设置", 14f, Pal.accent)
         b1.setPadding(act.dp(10), act.dp(6), act.dp(10), act.dp(6))
         b1.setOnClickListener {
@@ -204,11 +244,6 @@ object SettingsUi {
             dlg.dismiss()
             act.startActivity(Intent(act, VoiceActivity::class.java))
         }
-        box.addView(r4)
-        val r5 = LinearLayout(act)
-        r5.orientation = LinearLayout.HORIZONTAL
-        r5.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        r5.setPadding(0, act.dp(14), 0, 0)
         r5.addView(b1)
         r5.addView(b2)
         box.addView(r5)
@@ -216,39 +251,68 @@ object SettingsUi {
         present(dlg, box, false)
     }
 
-    private fun sleepBlock(act: AppCompatActivity): LinearLayout {
-        val box = LinearLayout(act)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(0, act.dp(16), 0, act.dp(2))
-        val names = arrayOf("不开启", "播完本章", "10 分钟", "20 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟", "自定义时长…")
-        val mins = intArrayOf(0, -1, 10, 20, 30, 45, 60, 90, -2)
-        val btn = TextView(act)
-        btn.textSize = 14f
-        btn.setTextColor(Pal.text)
-        btn.setPadding(act.dp(16), act.dp(10), act.dp(16), act.dp(10))
-        btn.background = Pal.round(Pal.card, act.dp(16).toFloat())
-        val cap = TextView(act)
-        cap.text = "定时关闭"
-        cap.textSize = 13f
-        cap.setTextColor(Pal.sub)
-        cap.setPadding(0, 0, 0, act.dp(6))
-        box.addView(cap)
-        box.addView(btn, LinearLayout.LayoutParams(-2, -2))
-        fun sel(): Int {
-            val s = SpeakService.instance ?: return 0
-            if (s.sleepChapter >= 0) return 1
-            if (s.sleepEndAt > 0L) {
-                val k = mins.indexOf(s.sleepMinutes)
-                return if (k >= 2) k else 8
+    /** 更多间距:行、段、上、下、左右,改动即时生效 */
+    fun spacing(act: AppCompatActivity, onChange: () -> Unit) {
+        val (dlg, box) = container(act)
+        val head = LinearLayout(act)
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(label(act, "更多间距", 16f, Pal.text), LinearLayout.LayoutParams(0, -2, 1f))
+        val reset = label(act, "还原默认设置", 13f, Pal.accent)
+        reset.setPadding(act.dp(10), act.dp(6), 0, act.dp(6))
+        head.addView(reset)
+        box.addView(head)
+        val rows = LinearLayout(act)
+        rows.orientation = LinearLayout.VERTICAL
+        box.addView(rows)
+        fun one(name: String, value: () -> String, step: (Int) -> Unit) {
+            val r = stepper(act, name, value, {
+                step(-1)
+                onChange()
+            }, {
+                step(1)
+                onChange()
+            })
+            (r.getChildAt(0).layoutParams as LinearLayout.LayoutParams).let {
+                it.width = 0
+                it.weight = 1f
             }
-            return 0
+            r.setPadding(0, act.dp(12), 0, 0)
+            rows.addView(r)
         }
+        fun f1(v: Float) = String.format("%.1f", v)
+        fun render() {
+            rows.removeAllViews()
+            one("行间距", { f1(Prefs.lineSp) }) { Prefs.lineSp = (Prefs.lineSp + it * 0.1f).coerceIn(1.0f, 2.6f) }
+            one("段间距", { f1(Prefs.paraGap) }) { Prefs.paraGap = (Prefs.paraGap + it * 0.1f).coerceIn(0f, 3f) }
+            one("上间距", { Prefs.padTop.toString() }) { Prefs.padTop = (Prefs.padTop + it * 4).coerceIn(0, 120) }
+            one("下间距", { Prefs.padBottom.toString() }) { Prefs.padBottom = (Prefs.padBottom + it * 4).coerceIn(0, 120) }
+            one("左右间距", { Prefs.padSide.toString() }) { Prefs.padSide = (Prefs.padSide + it * 2).coerceIn(4, 60) }
+        }
+        reset.setOnClickListener {
+            Prefs.resetSpacing()
+            onChange()
+            render()
+        }
+        render()
+        present(dlg, box, false)
+    }
+
+    private fun timerCell(act: AppCompatActivity): LinearLayout {
+        val names = arrayOf("关闭", "播完本章", "10 分钟", "20 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟", "自定义")
+        val mins = intArrayOf(0, -1, 10, 20, 30, 45, 60, 90, -2)
+        val box = cell(act)
+        box.addView(label(act, "定时"))
+        val btn = pill(act, "", false) {}
+        btn.maxLines = 1
+        box.addView(btn, LinearLayout.LayoutParams(-2, -2).also { it.leftMargin = act.dp(10) })
         fun refresh() {
             val s = SpeakService.instance
-            val cur = sel()
-            var t = names[cur].removeSuffix("…")
-            if (s != null && s.sleepEndAt > 0L) t = (if (cur == 8) s.sleepMinutes.toString() + " 分钟" else t) + "(剩约 " + maxOf(1L, (s.sleepEndAt - android.os.SystemClock.elapsedRealtime()) / 60000L) + " 分钟)"
-            btn.text = t + "  ▾"
+            btn.text = when {
+                s != null && s.sleepChapter >= 0 -> "播完本章"
+                s != null && s.sleepEndAt > 0L ->
+                    "剩 " + maxOf(1L, (s.sleepEndAt - android.os.SystemClock.elapsedRealtime() + 59999L) / 60000L) + " 分钟"
+                else -> "关闭"
+            } + " ▾"
         }
         btn.setOnClickListener {
             val pm = android.widget.PopupMenu(act, btn)
@@ -257,7 +321,7 @@ object SettingsUi {
                 val svc = SpeakService.instance
                 val i = item.itemId
                 if (svc == null) {
-                    Toast.makeText(act, "请先开始朗读再设置定时", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(act, "朗读服务还没有就绪,请稍后再试", Toast.LENGTH_SHORT).show()
                 } else when (mins[i]) {
                     0 -> svc.cancelSleep()
                     -1 -> svc.setSleepChapterEnd()

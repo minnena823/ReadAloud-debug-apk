@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -206,6 +205,8 @@ class SettingsActivity : AppCompatActivity() {
             SettingsHub.setNotifBar(this, on)
             SpeakService.instance?.let { startService(Intent(this, SpeakService::class.java).setAction("fav_refresh")) }
         })
+        body.addView(switchRow("适配墨水屏", SettingsHub.eink(this)) { on -> SettingsHub.setEink(this, on) })
+        body.addView(tv("开启后,朗读中的句子改用下划线标出,想法改为双线,翻章不再有滑动动画,自动翻页改为整页翻动。", 12f, Pal.sub).also { it.setPadding(0, 0, dp(60), dp(8)) })
         body.addView(row("锁屏封面", "›") {
             page = "lockcover"
             render()
@@ -238,6 +239,7 @@ class SettingsActivity : AppCompatActivity() {
         }, {
             Prefs.lineSp = (Prefs.lineSp + 0.1f).coerceAtMost(2.6f)
         }))
+        body.addView(row("更多间距", "›") { SettingsUi.spacing(this) { render() } })
         val bg = LinearLayout(this)
         bg.gravity = Gravity.CENTER_VERTICAL
         bg.setPadding(0, dp(14), 0, dp(14))
@@ -268,23 +270,10 @@ class SettingsActivity : AppCompatActivity() {
         ft.gravity = Gravity.CENTER_VERTICAL
         ft.setPadding(0, dp(10), 0, dp(10))
         ft.addView(tv("字体", 15f, Pal.text))
-        val hs = HorizontalScrollView(this)
-        hs.isHorizontalScrollBarEnabled = false
-        val chips = LinearLayout(this)
-        hs.addView(chips)
-        ft.addView(hs, LinearLayout.LayoutParams(0, -2, 1f).also { it.leftMargin = dp(14) })
-        val names = ArrayList(Fonts.names)
-        if (Prefs.fontFile.isNotEmpty()) names.add("自定义")
-        for ((i, n) in names.withIndex()) {
-            val c = pill(n.substringBefore("("), Prefs.fontIdx == i) {
-                Prefs.fontIdx = i
-                render()
-            }
-            chips.addView(c, LinearLayout.LayoutParams(-2, -2).also { it.rightMargin = dp(8) })
-        }
+        ft.addView(SettingsUi.fontGrid(this, {}, null), LinearLayout.LayoutParams(0, -2, 1f).also { it.leftMargin = dp(20) })
         body.addView(ft)
         body.addView(switchRow("段首缩进", Prefs.indent) { on -> Prefs.indent = on })
-        body.addView(switchRow("显示文字样式(粗体、斜体、下划线、删除线、标题)", SettingsHub.textStyles(this)) { on -> SettingsHub.setTextStyles(this, on) })
+        body.addView(switchRow("显示文字样式", SettingsHub.textStyles(this)) { on -> SettingsHub.setTextStyles(this, on) })
         body.addView(tv("导入自定义字体请在阅读页内的设置面板里操作。", 12f, Pal.sub).also { it.setPadding(0, dp(12), 0, 0) })
         val modes = arrayOf("竖向连续", "左→右翻页", "右→左翻页")
         val zooms = intArrayOf(100, 125, 150, 200, 250, 300)

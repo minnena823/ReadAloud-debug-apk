@@ -878,7 +878,7 @@ object Voices {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val n = NotificationCompat.Builder(ctx, "voice_err")
-                .setSmallIcon(R.drawable.ic_stat_logo)
+                .setSmallIcon(R.drawable.ic_stat_vleaf)
                 .setContentTitle(title)
                 .setContentText("点开查看完整原因")
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))

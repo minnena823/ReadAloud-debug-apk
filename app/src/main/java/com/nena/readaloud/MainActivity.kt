@@ -25,7 +25,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.documentfile.provider.DocumentFile
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -44,6 +43,7 @@ class MainActivity : AppCompatActivity() {
         class F(val folder: Folder, val count: Int) : Row()
         class B(val book: Book) : Row()
         class M(val mark: Bookmark, val book: Book?) : Row()
+        class G(val bookId: String, val book: Book?, val count: Int, val thought: Boolean) : Row()
     }
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
@@ -88,41 +88,125 @@ class MainActivity : AppCompatActivity() {
         else -> true
     }
 
-    private fun markFilterRow(): LinearLayout {
-        val row = LinearLayout(this)
-        row.gravity = Gravity.CENTER_VERTICAL
-        fun chip(label: String, color: Int?, idx: Int) {
-            val t = TextView(this)
-            t.text = label
-            t.textSize = if (color != null) 18f else 13f
-            t.maxLines = 1
-            t.gravity = Gravity.CENTER
-            t.setTextColor(color ?: Pal.text)
-            t.setPadding(dp(2), dp(6), dp(2), dp(6))
-            if (idx == markColor) t.background = Pal.round((Pal.accent and 0x00FFFFFF) or 0x33000000, dp(14).toFloat())
-            t.setOnClickListener {
-                markColor = idx
+    private val markChipH = 32
+
+    private fun chipBg() = Pal.round((Pal.accent and 0x00FFFFFF) or 0x33000000, dp(markChipH) / 2f)
+
+    private fun fillMarkFilter() {
+        markRow.addView(markChip("全部", markColor == -1) { markColor = -1; rebuild() })
+        markRow.addView(markChip("漫画", markColor == -2) { markColor = -2; rebuild() })
+        for (i in BM.colors.indices) {
+            val v = ImageView(this)
+            val g = android.graphics.drawable.GradientDrawable()
+            g.shape = android.graphics.drawable.GradientDrawable.OVAL
+            g.setColor(BM.colors[i])
+            g.setSize(dp(14), dp(14))
+            v.setImageDrawable(g)
+            v.scaleType = ImageView.ScaleType.CENTER
+            v.contentDescription = BM.names[i]
+            if (i == markColor) v.background = chipBg()
+            v.setOnClickListener {
+                markColor = i
                 rebuild()
             }
-            row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).also { it.rightMargin = dp(4) })
+            markRow.addView(v, LinearLayout.LayoutParams(0, dp(markChipH), 1f).also { it.leftMargin = dp(2) })
         }
-        chip("全部", null, -1)
-        chip("漫画", null, -2)
-        for (i in BM.colors.indices) chip("●", BM.colors[i], i)
-        return row
     }
 
+    /** 收藏、书签、想法三页共用同一种小标签,高度固定,三页对齐 */
     private fun markChip(t: String, on: Boolean, click: () -> Unit): TextView {
         val v = TextView(this)
         v.text = t
         v.textSize = 13f
+        v.maxLines = 1
         v.gravity = Gravity.CENTER
+        v.includeFontPadding = false
         v.setTextColor(if (on) Pal.accent else Pal.text)
-        v.setPadding(dp(12), dp(6), dp(12), dp(6))
-        if (on) v.background = Pal.round((Pal.accent and 0x00FFFFFF) or 0x33000000, dp(14).toFloat())
+        v.setPadding(dp(12), 0, dp(12), 0)
+        if (on) v.background = chipBg()
         v.setOnClickListener { click() }
+        v.layoutParams = LinearLayout.LayoutParams(-2, dp(markChipH))
         return v
     }
+
+    // ---------- 书签、想法的显示方式与搜索范围 ----------
+    /** 搜索范围:0 内容,1 书名 */
+    private var markField = 0
+
+    /** 按书名显示时,当前点开的书 */
+    private var openMark: String? = null
+
+    private fun markPage(): Boolean = page == 1 && (sub == 2 || sub == 3)
+
+    private fun byBook(): Boolean = getSharedPreferences("shelf", MODE_PRIVATE).getBoolean("mark_by_book_$sub", false)
+
+    private fun addMarkRows(l: List<Bookmark>, thought: Boolean) {
+        val open = openMark
+        if (open == null && byBook()) {
+            for ((id, ms) in l.groupBy { it.bookId }) {
+                rows.add(Row.G(id, Store.books.firstOrNull { it.id == id }, ms.size, thought))
+            }
+            return
+        }
+        for (m in l) if (open == null || m.bookId == open) rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
+    }
+
+    private fun closeMark() {
+        openMark = null
+        rebuild()
+    }
+
+    private fun markViewMenu(anchor: View) {
+        val pm = PopupMenu(this, anchor)
+        pm.menu.add(1, 0, 0, "全部显示")
+        pm.menu.add(1, 1, 1, "按书名显示")
+        pm.menu.setGroupCheckable(1, true, true)
+        pm.menu.findItem(if (byBook()) 1 else 0).isChecked = true
+        pm.setOnMenuItemClickListener { item ->
+            getSharedPreferences("shelf", MODE_PRIVATE).edit().putBoolean("mark_by_book_$sub", item.itemId == 1).apply()
+            rebuild()
+            true
+        }
+        pm.show()
+    }
+
+    // ---------- 书架网格:一屏正好九个封面 ----------
+    /** 书架列表平常的可视高度,搜索和编辑时不跟着变 */
+    private var shelfH = 0
+    private var cellOver = 0
+
+    /**
+     * 返回封面高度与每行额外间隔。一屏 = 三行封面 + 前两行的标题,第三行标题正好在屏幕外。
+     * 高宽比超出合理范围的屏幕(很矮、横屏)按原比例显示。
+     */
+    private fun shelfCard(h: VH, colW: Int): Pair<Int, Int> {
+        val natural = Pair((colW * 1.42f).toInt(), 0)
+        if (shelfH <= 0) return natural
+        if (cellOver == 0) {
+            val lp = h.card.layoutParams
+            val keep = lp.height
+            lp.height = 0
+            h.title.text = "书名Ag\n书名Ag"
+            h.sub.text = "已读1%"
+            h.itemView.setPadding(dp(8), dp(10), dp(8), dp(8))
+            h.itemView.measure(
+                View.MeasureSpec.makeMeasureSpec(colW + dp(16), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            cellOver = h.itemView.measuredHeight
+            lp.height = keep
+        }
+        val ovh = cellOver
+        val room = shelfH - dp(4) - 2 * ovh - dp(10) - dp(5)
+        val c = room / 3
+        val max = (colW * 1.6f).toInt()
+        return when {
+            c < colW * 1.15f -> natural
+            c <= max -> Pair(c, 0)
+            else -> Pair(max, ((room - 3 * max) / 2).coerceAtMost(dp(48)))
+        }
+    }
+
     private var editMode = false
     private val selected = LinkedHashSet<String>()
     private var openFolder: Folder? = null
@@ -151,6 +235,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var modeRow: LinearLayout
     private lateinit var advBtn: TextView
     private val modeChips = ArrayList<TextView>()
+    private lateinit var markModeRow: LinearLayout
+    private val markModeChips = ArrayList<TextView>()
     private lateinit var chips: LinearLayout
     private lateinit var chipWeek: TextView
     private lateinit var subTabs: TabLayout
@@ -235,12 +321,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-    private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) importUris(uris, false)
-    }
-    private val pickTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) scanTree(uri)
-    }
     private val pickImages = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) imagesToBook(ComicImport.collectUris(this, uris))
     }
@@ -303,42 +383,6 @@ class MainActivity : AppCompatActivity() {
         if (h.card.tag !is IntArray) h.card.tag = intArrayOf(clp.width, clp.height)
         (h.card.tag as IntArray).let { clp.width = it[0]; clp.height = it[1] }
         h.card.layoutParams = clp
-        if ((inPanel || gridMode()) && h.itemView.layoutParams != null) {
-        if (!inPanel) {
-        h.title.setLines(2)
-        h.itemView.post {
-        val pb2 = (46 * h.itemView.resources.displayMetrics.density).toInt()
-        val hp2 = maxOf(h.tile.paddingLeft, h.tile.paddingRight)
-        h.tile.setPadding(hp2, h.tile.paddingTop, hp2, maxOf(h.tile.paddingBottom, pb2))
-        h.tile.gravity = android.view.Gravity.CENTER_HORIZONTAL or (h.tile.gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK)
-        h.tile.textAlignment = View.TEXT_ALIGNMENT_CENTER
-        h.title.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        h.sub.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        }
-        h.itemView.post {
-        val il = h.itemView.layoutParams
-        val lh = list.height - list.paddingTop - list.paddingBottom
-        if (il != null && lh > 0 && list.width > 0) {
-        val dpx = h.itemView.resources.displayMetrics.density
-        val gl = h.card.layoutParams
-        gl.height = 0
-        h.card.layoutParams = gl
-        il.height = ViewGroup.LayoutParams.WRAP_CONTENT
-        h.itemView.measure(View.MeasureSpec.makeMeasureSpec(list.width / 3, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        val ovh = h.itemView.measuredHeight + (6 * dpx).toInt()
-        val chPx = ((lh - 2f * ovh - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()
-        gl.height = chPx
-        h.card.layoutParams = gl
-        il.height = chPx + ovh
-        h.itemView.layoutParams = il
-        }
-        }
-        } else {
-        val il = h.itemView.layoutParams
-        il.height = ViewGroup.LayoutParams.WRAP_CONTENT
-        h.itemView.layoutParams = il
-        }
-        }
 
             val r = data[position]
             val grid = getItemViewType(position) == 1
@@ -360,8 +404,14 @@ class MainActivity : AppCompatActivity() {
             if (grid) {
                 val colW = (ctx.resources.displayMetrics.widthPixels - ctx.dp(24)) / 3 - ctx.dp(16)
                 val lp = h.card.layoutParams
-                lp.height = (colW * 1.42f).toInt()
+                val size = if (inPanel) Pair((colW * 1.42f).toInt(), 0) else shelfCard(h, colW)
+                lp.height = size.first
                 h.card.layoutParams = lp
+                h.itemView.setPadding(ctx.dp(8), ctx.dp(10), ctx.dp(8), ctx.dp(8) + size.second)
+                h.itemView.layoutParams?.let {
+                    it.height = if (inPanel || cellOver == 0) ViewGroup.LayoutParams.WRAP_CONTENT else size.first + cellOver + size.second
+                    h.itemView.layoutParams = it
+                }
             }
             when (r) {
                 is Row.F -> {
@@ -413,6 +463,23 @@ class MainActivity : AppCompatActivity() {
                                 true
                             }
                         }
+                    }
+                }
+                is Row.G -> {
+                    val b = r.book
+                    if (b != null) {
+                        BookUi.bindBook(ctx, h.card, h.tile, h.cover, h.mosaic, b, false)
+                    } else {
+                        BookUi.styleCard(ctx, h.card, false)
+                        h.tile.text = ""
+                    }
+                    h.title.text = b?.title ?: "(已删除的书)"
+                    h.sub.text = r.count.toString() + (if (r.thought) " 条想法" else " 个书签")
+                    h.more.visibility = View.GONE
+                    h.itemView.setOnClickListener {
+                        openMark = r.bookId
+                        rebuild()
+                        list.scrollToPosition(0)
                     }
                 }
                 is Row.M -> {
@@ -694,6 +761,7 @@ class MainActivity : AppCompatActivity() {
                     editMode -> exitEdit()
                     openFolder != null -> closePanel()
                     page == 1 && sub == 0 && playlistPage.back() -> {}
+                    markPage() && openMark != null -> closeMark()
                     searchBox.visibility == View.VISIBLE -> toggleSearch()
                     page != 0 -> showPage(0)
                     else -> {
@@ -818,12 +886,18 @@ class MainActivity : AppCompatActivity() {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return true
         val t = Store.books.firstOrNull { it.id == m.bookId }?.title ?: ""
-        return m.note.lowercase().contains(q) || m.memo.lowercase().contains(q) || t.lowercase().contains(q)
+        return if (markField == 1) t.lowercase().contains(q)
+        else m.note.lowercase().contains(q) || m.memo.lowercase().contains(q)
     }
 
     private fun updateModeChips() {
         for ((i, c) in modeChips.withIndex()) {
             val on = i == searchField
+            c.setTextColor(if (on) 0xFFFFFFFF.toInt() else Pal.text)
+            c.background = Pal.round(if (on) Pal.accent else Pal.card, dp(14).toFloat())
+        }
+        for ((i, c) in markModeChips.withIndex()) {
+            val on = i == markField
             c.setTextColor(if (on) 0xFFFFFFFF.toInt() else Pal.text)
             c.background = Pal.round(if (on) Pal.accent else Pal.card, dp(14).toFloat())
         }
@@ -843,7 +917,7 @@ class MainActivity : AppCompatActivity() {
         backBtn = icon(R.drawable.ic_back, Pal.text, 44)
         backBtn.setPadding(dp(10), dp(10), dp(10), dp(10))
         backBtn.visibility = View.GONE
-        backBtn.setOnClickListener { playlistPage.back() }
+        backBtn.setOnClickListener { if (markPage()) closeMark() else playlistPage.back() }
         header.addView(backBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
         titleTv = TextView(this)
         titleTv.textSize = 20f
@@ -860,7 +934,8 @@ class MainActivity : AppCompatActivity() {
         plusBtn = icon(R.drawable.ic_add, Pal.text, 44)
         plusBtn.setPadding(dp(10), dp(10), dp(10), dp(10))
         plusBtn.setOnClickListener {
-            if (page == 1 && sub == 0 && playlistPage.cur != null) playlistPage.menu(it) else showPlusMenu(it)
+            if (markPage()) markViewMenu(it)
+            else if (page == 1 && sub == 0 && playlistPage.cur != null) playlistPage.menu(it) else showPlusMenu(it)
         }
         header.addView(plusBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
         shell.addView(header)
@@ -918,6 +993,26 @@ class MainActivity : AppCompatActivity() {
         }
         modeRow.addView(advBtn, LinearLayout.LayoutParams(0, -2, 1.8f))
         searchBox.addView(modeRow)
+        markModeRow = LinearLayout(this)
+        markModeRow.gravity = Gravity.CENTER_VERTICAL
+        markModeRow.setPadding(0, dp(6), 0, dp(4))
+        markModeRow.visibility = View.GONE
+        for ((i, n) in listOf("内容", "书名").withIndex()) {
+            val c = TextView(this)
+            c.text = n
+            c.textSize = 12f
+            c.maxLines = 1
+            c.gravity = Gravity.CENTER
+            c.setPadding(dp(2), dp(6), dp(2), dp(6))
+            c.setOnClickListener {
+                markField = i
+                rebuild()
+            }
+            markModeRow.addView(c, LinearLayout.LayoutParams(0, -2, 1f).also { it.rightMargin = dp(6) })
+            markModeChips.add(c)
+        }
+        markModeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 3f))
+        searchBox.addView(markModeRow)
         shell.addView(searchBox)
 
         chips = LinearLayout(this)
@@ -947,7 +1042,8 @@ class MainActivity : AppCompatActivity() {
         })
         shell.addView(subTabs)
         markRow = LinearLayout(this)
-        markRow.setPadding(dp(12), dp(4), dp(12), 0)
+        markRow.gravity = Gravity.CENTER_VERTICAL
+        markRow.setPadding(dp(12), dp(8), dp(12), dp(4))
         markRow.visibility = View.GONE
         shell.addView(markRow)
 
@@ -956,6 +1052,13 @@ class MainActivity : AppCompatActivity() {
         list.setPadding(dp(12), dp(4), dp(12), dp(16))
         list.clipToPadding = false
         list.adapter = adapter
+        list.addOnLayoutChangeListener { _, _, t, _, b, _, _, _, _ ->
+            if (page == 0 && !editMode && searchBox.visibility != View.VISIBLE && b - t > 0 && b - t != shelfH) {
+                shelfH = b - t
+                cellOver = 0
+                list.post { if (gridMode()) adapter.notifyDataSetChanged() }
+            }
+        }
         touch.attachToRecyclerView(list)
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         list.addOnItemTouchListener(
@@ -1249,6 +1352,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showPage(p: Int) {
         page = p
+        openMark = null
         tab = when (p) {
             0 -> 0
             1 -> if (sub == 0) -1 else sub
@@ -1264,19 +1368,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateHeader() {
         val detail = page == 1 && sub == 0 && playlistPage.cur != null
+        val markDetail = markPage() && openMark != null
         titleTv.text = when (page) {
             0 -> "书架"
-            1 -> if (detail) playlistPage.cur!!.name else "书单"
+            1 -> when {
+                detail -> playlistPage.cur!!.name
+                markDetail -> Store.books.firstOrNull { it.id == openMark }?.title ?: "(已删除的书)"
+                else -> "书单"
+            }
             else -> "我的"
         }
-        backBtn.visibility = if (detail) View.VISIBLE else View.GONE
+        backBtn.visibility = if (detail || markDetail) View.VISIBLE else View.GONE
         searchBtn.visibility = if (page == 0 || (page == 1 && sub >= 1)) View.VISIBLE else View.GONE
-        plusBtn.visibility = if (page == 0 || (page == 1 && sub == 0)) View.VISIBLE else View.GONE
-        plusBtn.setImageResource(if (detail) R.drawable.ic_more else R.drawable.ic_add)
-        val markSearch = page == 1 && (sub == 2 || sub == 3)
+        val markSearch = markPage()
+        plusBtn.visibility = if (page == 0 || (page == 1 && sub == 0) || (markSearch && !markDetail)) View.VISIBLE else View.GONE
+        plusBtn.setImageResource(if (markSearch) R.drawable.ic_pen else if (detail) R.drawable.ic_more else R.drawable.ic_add)
+        markModeRow.visibility = if (markSearch) View.VISIBLE else View.GONE
         modeRow.visibility = if (markSearch) View.GONE else View.VISIBLE
-        searchRow.hint = if (markSearch) "搜索内容或书名" else "输入关键词"
-        subTabs.visibility = if (page == 1 && !detail) View.VISIBLE else View.GONE
+        searchRow.hint = if (markSearch) (if (markField == 1) "搜索书名" else "搜索书签或想法的内容") else "输入关键词"
+        subTabs.visibility = if (page == 1 && !detail && !markDetail) View.VISIBLE else View.GONE
         markRow.visibility = if (page == 1 && (sub == 1 || sub == 2 || sub == 3)) View.VISIBLE else View.GONE
         chips.visibility = if (page == 0 && !editMode) View.VISIBLE else View.GONE
         val showList = page == 0 || (page == 1 && sub > 0)
@@ -1303,10 +1413,9 @@ class MainActivity : AppCompatActivity() {
         if (page == 0) {
             pm.menu.add(0, 1, 0, "切换视图")
             pm.menu.add(0, 2, 1, "导入文件")
-            pm.menu.add(0, 3, 2, "扫描文件夹")
-            pm.menu.add(0, 6, 3, "多选图片导入")
-            pm.menu.add(0, 7, 4, "图片文件夹导入")
-            pm.menu.add(0, 4, 5, "新建文件夹")
+            pm.menu.add(0, 6, 2, "多选图片导入")
+            pm.menu.add(0, 7, 3, "图片文件夹导入")
+            pm.menu.add(0, 4, 4, "新建文件夹")
         } else {
             pm.menu.add(0, 5, 0, "新建书单")
             if (sub == 0 && playlistPage.cur == null) pm.menu.add(0, 8, 1, "切换视图")
@@ -1317,11 +1426,7 @@ class MainActivity : AppCompatActivity() {
                     Prefs.view = 1 - Prefs.view
                     rebuild()
                 }
-                2 -> pickFiles.launch(arrayOf("*/*"))
-                3 -> {
-                    Toast.makeText(this, "请选择要扫描的文件夹(例如 Download 或 Documents)", Toast.LENGTH_LONG).show()
-                    pickTree.launch(null)
-                }
+                2 -> startActivity(Intent(this, ImportActivity::class.java).putExtra("folder", openFolder?.id))
                 4 -> input("新建文件夹", "") { name ->
                     if (name.isNotBlank()) {
                         Store.folders.add(Folder(UUID.randomUUID().toString(), name.trim()))
@@ -1480,13 +1585,11 @@ class MainActivity : AppCompatActivity() {
             }
             2 -> {
                 markRow.removeAllViews()
-                markRow.addView(markFilterRow(), LinearLayout.LayoutParams(-1, -2))
-                for (m in Store.bookmarks.filter {
+                fillMarkFilter()
+                addMarkRows(Store.bookmarks.filter {
                     it.color != THOUGHT_COLOR && catMatch(it) && markMatch(it) &&
                         (markColor < 0 || Store.books.firstOrNull { b -> b.id == it.bookId }?.type != "comic")
-                }.sortedByDescending { it.time }) {
-                    rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
-                }
+                }.sortedByDescending { it.time }, false)
             }
             3 -> {
                 markRow.removeAllViews()
@@ -1503,7 +1606,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 sortChip.setTextColor(0xFFE08A00.toInt())
                 markRow.addView(sortChip)
-                for (m in Store.bookmarks.filter { it.color == THOUGHT_COLOR && markMatch(it) && thoughtCatMatch(it) }
+                addMarkRows(Store.bookmarks.filter { it.color == THOUGHT_COLOR && markMatch(it) && thoughtCatMatch(it) }
                     .let { l ->
                         if (thoughtSort == 1) l.sortedWith { a, b ->
                             collator.compare(
@@ -1511,9 +1614,7 @@ class MainActivity : AppCompatActivity() {
                                 Store.books.firstOrNull { it.id == b.bookId }?.title ?: ""
                             )
                         } else l.sortedByDescending { it.time }
-                    }) {
-                    rows.add(Row.M(m, Store.books.firstOrNull { it.id == m.bookId }))
-                }
+                    }, true)
             }
             4 -> {
                 for (b in Store.books.filter { it.lastRead > 0 && matchSearch(it) }
@@ -1959,51 +2060,5 @@ class MainActivity : AppCompatActivity() {
                 if (openFirst && first != null) openBook(first, -1, -1)
             }
         }.start()
-    }
-
-    private fun scanTree(uri: Uri) {
-        Toast.makeText(this, "正在扫描,请稍候…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val found = ArrayList<DocumentFile>()
-            fun walk(d: DocumentFile, depth: Int) {
-                if (depth > 8 || found.size > 2000) return
-                for (f in d.listFiles()) {
-                    if (f.isDirectory) {
-                        walk(f, depth + 1)
-                    } else {
-                        val n = (f.name ?: "").lowercase()
-                        if (ImportConvert.supported(n)) found.add(f)
-                    }
-                }
-            }
-            val root = DocumentFile.fromTreeUri(this, uri)
-            if (root != null) walk(root, 0)
-            runOnUiThread { showScanResult(found) }
-        }.start()
-    }
-
-    private fun showScanResult(found: List<DocumentFile>) {
-        if (found.isEmpty()) {
-            Toast.makeText(this, "没有找到可读取的文件(EPUB、TXT、PDF、MOBI、AZW3、HTML、Markdown、Word docx)", Toast.LENGTH_LONG).show()
-            return
-        }
-        val labels = Array(found.size) { (found[it].name ?: "?") + " (" + (found[it].length() / 1024) + " KB)" }
-        val checked = BooleanArray(found.size) { true }
-        val dlg = AlertDialog.Builder(this).setTitle("找到 ${found.size} 个文档")
-            .setMultiChoiceItems(labels, checked) { _, i, c -> checked[i] = c }
-            .setPositiveButton("导入所选") { _, _ ->
-                val sel = found.indices.filter { checked[it] }.map { found[it].uri }
-                if (sel.isNotEmpty()) importUris(sel, false)
-            }
-            .setNeutralButton("全选/全不选", null)
-            .setNegativeButton("取消", null).create()
-        dlg.show()
-        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            val all = checked.all { it }
-            for (i in checked.indices) {
-                checked[i] = !all
-                dlg.listView.setItemChecked(i, !all)
-            }
-        }
     }
 }

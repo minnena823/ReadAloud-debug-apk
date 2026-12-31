@@ -9,12 +9,20 @@ import kotlin.math.abs
 class SwipeScrollView(ctx: Context, attrs: AttributeSet?) : ScrollView(ctx, attrs) {
     var onSwipe: ((Int) -> Unit)? = null
     var blocked: () -> Boolean = { false }
+
+    /** 手指正按在屏幕上 */
+    var held = false
+        private set
     private var x0 = 0f
     private var y0 = 0f
     private var t0 = 0L
     private var multi = false
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> held = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> held = false
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 x0 = e.x

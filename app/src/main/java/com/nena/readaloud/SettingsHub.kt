@@ -23,6 +23,8 @@ object SettingsHub {
     fun setNotifBar(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("notif_bar", on).apply()
     fun textStyles(ctx: Context): Boolean = sp(ctx).getBoolean("text_styles", true)
     fun setTextStyles(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("text_styles", on).apply()
+    fun eink(ctx: Context): Boolean = sp(ctx).getBoolean("eink", false)
+    fun setEink(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("eink", on).apply()
     fun lockSpin(ctx: Context): Boolean = sp(ctx).getBoolean("lock_spin", true)
     fun setLockSpin(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("lock_spin", on).apply()
     fun lockShape(ctx: Context): Int = sp(ctx).getInt("lock_shape", 0)
