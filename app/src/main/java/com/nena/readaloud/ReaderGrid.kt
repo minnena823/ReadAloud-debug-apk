@@ -1,12 +1,14 @@
 package com.nena.readaloud
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.text.Spannable
 import android.text.TextPaint
 import android.text.style.AlignmentSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
-import android.text.style.ScaleXSpan
+import android.text.style.ReplacementSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.widget.TextView
@@ -22,11 +24,25 @@ object ReaderGrid {
         }
     }
 
+    private class SqSpan(val w: Int, val shift: Boolean) : ReplacementSpan() {
+        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) paint.getFontMetricsInt(fm)
+            return w
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            if (text == null) return
+            val full = paint.measureText(text, start, end)
+            canvas.drawText(text, start, end, if (shift) x - (full - w) else x, y.toFloat(), paint)
+        }
+    }
+
     private class Plan(val starts: List<Int>, val spans: List<Any>)
 
     private const val NO_START = "，。、；：！？）】》〉」』〕〗〙〛”’…‥—～·%％,.;:!?)]}ゝゞ々ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ\"'"
     private const val NO_END = "（【《〈「『〔〖〘〚“‘([{\"'”’"
     private const val SQUEEZE = "，。、；：！？）】》〉」』〕”’（【《〈「『〔“‘"
+    private const val OPENING = "（【《〈「『〔“‘"
 
     private var gridOn = true
     private var lastTxt: TextView? = null
@@ -97,7 +113,7 @@ object ReaderGrid {
         paint.letterSpacing = 0f
         paint.textScaleX = 1f
         val full = sp.toString()
-        val W = w.toFloat() - 2f
+        val W = w.toFloat() - 3f
         var i = 0
         while (i < full.length) {
             var j = full.indexOf('\n', i)
@@ -111,6 +127,8 @@ object ReaderGrid {
             i = j + 1
         }
     }
+
+    private fun sqw(w: Float): Float = Math.floor((w * 0.5f).toDouble()).toFloat()
 
     private fun isWordCh(c: Char): Boolean =
         c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || "'-./_%@:#&".indexOf(c) >= 0
@@ -195,7 +213,7 @@ object ReaderGrid {
                     while (u >= pos && gain < need) {
                         if (sq[u]) {
                             pick.add(u)
-                            gain += uw[u] * 0.5f
+                            gain += uw[u] - sqw(uw[u])
                         }
                         u--
                     }
@@ -220,7 +238,11 @@ object ReaderGrid {
                 s += uw[u]
                 cp += ucp[u]
             }
-            for (u in sel) s -= uw[u] * 0.5f
+            for (u in sel) {
+                s -= uw[u] - sqw(uw[u])
+                cp -= ucp[u]
+            }
+            if (cp < 1) cp = 1
             val ls = ((W - s) / cp / size).coerceIn(0f, 0.4f)
             if (e < m - 1 && ls > 0.0004f) {
                 val js = JSpan(ls)
@@ -228,7 +250,7 @@ object ReaderGrid {
                 added.add(js)
             }
             for (u in sel) {
-                val sx = ScaleXSpan(0.5f)
+                val sx = SqSpan(sqw(uw[u]).toInt(), OPENING.indexOf(full[a + us[u]]) >= 0)
                 sp.setSpan(sx, a + us[u], a + ue[u], fl)
                 added.add(sx)
             }

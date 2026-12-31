@@ -17,9 +17,12 @@ def lines_of(s):
 def build(lines):
     return re.compile(r"[ \t]*" + r"[ \t]*\r?\n[ \t]*".join(re.escape(l) for l in lines))
 
-def patch(name, old, new, label):
+def patch(name, old, new, label, marker=None, soft=False):
     txt, p = rd(name)
     if txt is None:
+        return
+    if marker and marker in txt:
+        print("已应用:", name, label)
         return
     ol = lines_of(old)
     nl = lines_of(new)
@@ -28,7 +31,7 @@ def patch(name, old, new, label):
         return
     m = build(ol).search(txt)
     if not m:
-        if nl:
+        if nl and not soft:
             warn.append(name + " : " + label)
         else:
             print("已应用:", name, label)
@@ -103,20 +106,24 @@ il.height = ViewGroup.LayoutParams.WRAP_CONTENT
 h.itemView.layoutParams = il
 }
 }""", "", "去掉上一版会裁掉封面右侧的写法")
+patch("MainActivity.kt", """val chPx = ((availH - 178 * dpx) / 3f).coerceIn(100 * dpx, 150 * dpx).toInt()""", """val blk = 2f * (h.title.paint.fontSpacing + dpx) + h.sub.paint.fontSpacing + 32 * dpx
+val chPx = ((availH - 2f * blk - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()""", "标题块高度按实际字体计算", soft=True)
+patch("MainActivity.kt", """il.height = chPx + (84 * dpx).toInt()""", """il.height = chPx + blk.toInt()""", "格子高度", soft=True)
 patch("MainActivity.kt", """h.card.layoutParams = clp""", """h.card.layoutParams = clp
 if ((inPanel || gridMode()) && h.itemView.layoutParams != null) {
 val il = h.itemView.layoutParams
 if (!inPanel && list.height > 0) {
 val dpx = h.itemView.resources.displayMetrics.density
 val availH = list.height - list.paddingTop - list.paddingBottom
-val chPx = ((availH - 178 * dpx) / 3f).coerceIn(100 * dpx, 150 * dpx).toInt()
+val blk = 2f * (h.title.paint.fontSpacing + dpx) + h.sub.paint.fontSpacing + 32 * dpx
+val chPx = ((availH - 2f * blk - 10 * dpx) / 3f).coerceIn(90 * dpx, 150 * dpx).toInt()
 val gl = h.card.layoutParams
 gl.height = chPx
 h.card.layoutParams = gl
-il.height = chPx + (84 * dpx).toInt()
+il.height = chPx + blk.toInt()
 } else {
 il.height = ViewGroup.LayoutParams.WRAP_CONTENT
 }
 h.itemView.layoutParams = il
-}""", "书架网格固定格子")
+}""", "书架网格固定格子", marker="val blk = ")
 finish()
