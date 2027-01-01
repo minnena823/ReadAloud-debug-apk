@@ -331,6 +331,9 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             plain += p.length + 1
         }
         ReaderGrid.apply(txt, pr)
+        // 换章或重新排版后,原来的查词位置失效
+        yomi?.dismiss()
+        yomiSpan = null
         txt.setText(b, TextView.BufferType.SPANNABLE)
         spannable = txt.text as? Spannable
         ReaderGrid.justify(txt)
@@ -482,6 +485,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             menu.add(0, 7, 5, "搜索")
             selActive = true
             clearSearch()
+            yomiStart()
             return true
         }
 
@@ -519,6 +523,7 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
         override fun onDestroyActionMode(mode: ActionMode) {
             selActive = false
             selEnd = android.os.SystemClock.uptimeMillis()
+            txt.removeCallbacks(yomiWatch)
         }
 
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: android.graphics.Rect) {
@@ -535,6 +540,69 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
             val x2 = l.getPrimaryHorizontal(b).toInt() + txt.totalPaddingLeft
             outRect.set(minOf(x1, x2), top, maxOf(x1, x2) + 1, bottom)
         }
+    }
+
+    // ---------- Yomitan 查词 ----------
+    private var yomi: YomiPopup? = null
+    private var yomiSpan: android.text.style.BackgroundColorSpan? = null
+    private var yomiPara = 0
+    private var yomiSeen = 0L
+    private var yomiDone = 0L
+
+    /** 划线期间盯着选区:停住不动约 0.4 秒后查词,拖动把手改了范围会重新查 */
+    private val yomiWatch = object : Runnable {
+        override fun run() {
+            if (!selActive) return
+            val a = minOf(txt.selectionStart, txt.selectionEnd)
+            val b = maxOf(txt.selectionStart, txt.selectionEnd)
+            if (a >= 0 && b > a) {
+                val key = a.toLong() shl 32 or b.toLong()
+                if (key == yomiSeen && key != yomiDone) {
+                    yomiDone = key
+                    yomiLookup(a, b)
+                }
+                yomiSeen = key
+            }
+            txt.postDelayed(this, 220)
+        }
+    }
+
+    private fun yomiStart() {
+        if (!Yomi.enabled(this)) return
+        yomiSeen = 0L
+        yomiDone = 0L
+        txt.removeCallbacks(yomiWatch)
+        txt.postDelayed(yomiWatch, 200)
+    }
+
+    private fun yomiLookup(a: Int, b: Int) {
+        val pr = paras()
+        if (pr.isEmpty() || ps.isEmpty()) return
+        val pa = plainOfDisp(a)
+        val p = paraOfPlain(pa).coerceIn(0, pr.size - 1)
+        val text = pr[p]
+        val from = (pa - ps[p]).coerceIn(0, text.length)
+        val to = (plainOfDisp(b) - ps[p]).coerceIn(from, text.length)
+        val l = txt.layout ?: return
+        if (to <= from) return
+        // 划线在屏幕下半部时,面板放到上面
+        val y = l.getLineBottom(l.getLineForOffset(b)) + txt.totalPaddingTop - scroll.scrollY
+        val popup = yomi ?: YomiPopup(this, findViewById(R.id.root), book.title) { yomiMark(it) }.also { yomi = it }
+        yomiPara = p
+        popup.lookup(text, from, to, y > scroll.height * 0.52f)
+    }
+
+    /** 高亮实际查到的词(可能比划线长或短) */
+    private fun yomiMark(w: YomiWord?) {
+        val sp = spannable ?: return
+        yomiSpan?.let { sp.removeSpan(it) }
+        yomiSpan = null
+        if (w == null || yomiPara !in ds.indices) return
+        val s = (ds[yomiPara] + w.start).coerceIn(0, sp.length)
+        val e = (s + w.len).coerceIn(s, sp.length)
+        val span = android.text.style.BackgroundColorSpan((Pal.accent and 0x00FFFFFF) or 0x55000000)
+        sp.setSpan(span, s, e, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        yomiSpan = span
     }
 
     private fun doAction(id: Int, pa: Int, pb: Int) {
@@ -669,6 +737,10 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     }
 
     private fun onTap(x: Float, y: Float) {
+        if (yomi?.showing == true) {
+            yomi?.dismiss()
+            return
+        }
         if (searchActive) {
             clearSearch()
             return
@@ -821,6 +893,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
                 if (auto) {
                     if (autoRun) pauseAuto()
                     else Toast.makeText(this@ReaderActivity, "点「退出自动阅读」可退出", Toast.LENGTH_SHORT).show()
+                } else if (yomi?.showing == true) {
+                    yomi?.dismiss()
                 } else if (searchActive) {
                     clearSearch()
                 } else if (menuShown) {
@@ -1751,6 +1825,8 @@ class ReaderActivity : AppCompatActivity(), SpeakService.Listener {
     override fun onDestroy() {
     if (this::book.isInitialized) SpeakCfg.leave(this, book.id)
     if (svc?.listener === this) svc?.listener = null
+    yomi?.destroy()
+    yomi = null
         if (bound) {
             try {
                 unbindService(conn)

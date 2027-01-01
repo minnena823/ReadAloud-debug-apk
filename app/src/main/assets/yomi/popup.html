@@ -1,0 +1,505 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+:root { --bg: #fff; --fg: #222; --sub: #888; --line: rgba(128,128,128,.28); --accent: #1f7a6d; --scale: 1; --text-color: #222; --background-color: #fff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); }
+body { font-size: calc(14px * var(--scale)); line-height: 1.5; font-family: sans-serif; word-break: break-word; -webkit-tap-highlight-color: transparent; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+#bar { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+#tabs { flex: 1; display: flex; gap: 6px; overflow-x: auto; min-width: 0; }
+#tabs::-webkit-scrollbar { display: none; }
+.tab { flex: none; padding: 3px 12px; border-radius: 14px; border: 1px solid var(--line); white-space: nowrap; }
+.tab.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+#q { flex: 1; min-width: 40px; font: inherit; color: var(--fg); background: transparent; border: 0; border-bottom: 1px dashed var(--line); outline: none; padding: 2px; display: none; }
+.icon { flex: none; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 17px; }
+.icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#list { padding: 0 12px 16px; }
+.entry { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.entry:last-child { border-bottom: 0; }
+.head { display: flex; align-items: flex-start; gap: 4px; }
+.word { flex: 1; font-size: 1.9em; line-height: 1.6; font-family: serif; min-width: 0; }
+.word rt { font-size: .45em; color: var(--sub); }
+.add-word { width: 40px; height: 40px; }
+.add-word svg { width: 28px; height: 28px; stroke-width: 2.6; }
+.add-kana svg { width: 17px; height: 17px; }
+.add-word, .add-kana { color: var(--accent); }
+.done { color: #2e9d4c !important; }
+.warn { color: #d98200 !important; }
+.busy { opacity: .35; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.chip { font-size: .78em; border-radius: 4px; overflow: hidden; display: inline-flex; border: 1px solid var(--line); }
+.chip b { background: #2e8b57; color: #fff; padding: 0 5px; font-weight: normal; }
+.chip span { padding: 0 5px; }
+.chip.rule { color: var(--sub); padding: 0 6px; }
+.pitch { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; }
+.pitch small { color: var(--sub); }
+.pitch svg { max-width: 100%; vertical-align: middle; }
+details { margin-top: 6px; }
+summary { color: var(--sub); font-size: .8em; cursor: pointer; }
+.gloss ul, .gloss ol { padding-left: 1.4em; margin: 2px 0; }
+.gloss a { color: var(--accent); text-decoration: underline; }
+.gloss table { border-collapse: collapse; }
+.gloss th, .gloss td { border: 1px solid var(--line); padding: 1px 5px; }
+.gloss-image-container { display: inline-block; max-width: 100%; vertical-align: text-bottom; }
+.gloss-image { max-width: 100%; }
+#msg { position: fixed; left: 8px; right: 8px; bottom: 8px; background: #333; color: #fff; border-radius: 8px; padding: 8px 12px; font-size: 13px; display: none; z-index: 3; }
+#empty { padding: 24px 4px; color: var(--sub); text-align: center; }
+</style>
+<style id="dictcss"></style>
+</head>
+<body>
+<div id="bar">
+  <div id="tabs"></div>
+  <input id="q" type="search" autocomplete="off">
+  <button class="icon" id="edit" title="改词"></button>
+  <button class="icon" id="cfg" title="设置"></button>
+  <button class="icon" id="close" title="关闭"></button>
+</div>
+<div id="list"></div>
+<div id="msg"></div>
+<script>
+'use strict';
+const ICON = {
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>',
+  ok: '<svg viewBox="0 0 24 24"><path d="M4 13l5 5L20 6"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>',
+  cfg: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>'
+};
+const $ = (id) => document.getElementById(id);
+const host = () => window.Host;
+let data = null;
+let styles = {};
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+/* ---------- 词典自带样式:展开嵌套写法并限定到本词典 ---------- */
+function splitTop(s, sep) {
+  const out = []; let depth = 0, q = '', last = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === '\\') i++; else if (c === q) q = ''; continue; }
+    if (c === '"' || c === "'") q = c;
+    else if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    else if (c === sep && depth === 0) { out.push(s.slice(last, i)); last = i + 1; }
+  }
+  out.push(s.slice(last));
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+function parseBlock(s) {
+  const decls = [], rules = []; let i = 0, start = 0, q = '';
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === '\\') i++; else if (c === q) q = ''; continue; }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if (c === ';') { const d = s.slice(start, i).trim(); if (d) decls.push(d); start = i + 1; continue; }
+    if (c === '{') {
+      let depth = 1, j = i + 1, q2 = '';
+      for (; j < s.length && depth; j++) {
+        const d = s[j];
+        if (q2) { if (d === '\\') j++; else if (d === q2) q2 = ''; continue; }
+        if (d === '"' || d === "'") q2 = d; else if (d === '{') depth++; else if (d === '}') depth--;
+      }
+      rules.push([s.slice(start, i).trim(), s.slice(i + 1, j - 1)]);
+      i = j - 1; start = j;
+    }
+  }
+  const tail = s.slice(start).trim(); if (tail) decls.push(tail);
+  return {decls, rules};
+}
+function flattenCss(css, scope) {
+  css = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const out = [];
+  const walk = (parents, body) => {
+    const b = parseBlock(body);
+    if (parents && b.decls.length) out.push(parents.map((p) => scope + ' ' + p).join(',') + '{' + b.decls.join(';') + '}');
+    for (const [head, inner] of b.rules) {
+      if (head.startsWith('@')) continue;
+      const own = splitTop(head, ',');
+      let sel = own;
+      if (parents) {
+        sel = [];
+        for (const p of parents) for (const n of own) sel.push(n.includes('&') ? n.split('&').join(p) : p + ' ' + n);
+      }
+      walk(sel, inner);
+    }
+  };
+  walk(null, css);
+  return out.join('\n');
+}
+const cssQuote = (s) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+/* ---------- structured-content ---------- */
+const TAGS = new Set(['br', 'ruby', 'rt', 'rp', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'span', 'div', 'ol', 'ul', 'li', 'details', 'summary', 'a']);
+
+function addText(parent, s) {
+  String(s).split('\n').forEach((part, i) => {
+    if (i) parent.appendChild(el('br'));
+    if (part) parent.appendChild(document.createTextNode(part));
+  });
+}
+
+function addImage(parent, n, ctx) {
+  const box = el('span', 'gloss-image-container');
+  const img = el('img', 'gloss-image');
+  const unit = n.sizeUnits === 'em' ? 'em' : 'px';
+  if (n.width) img.style.width = n.width + unit;
+  if (n.height) img.style.height = n.height + unit;
+  if (n.verticalAlign) box.style.verticalAlign = n.verticalAlign;
+  if (n.alt) img.alt = n.alt;
+  if (n.title) img.title = n.title;
+  if (ctx.media) {
+    const ph = '__yomimedia' + ctx.media.length + '__';
+    ctx.media.push({dict: ctx.dict, path: n.path, ph});
+    img.setAttribute('src', ph);
+    img.style.maxWidth = '100%';
+  } else {
+    img.src = 'https://yomi.local/media?d=' + encodeURIComponent(ctx.dict) + '&p=' + encodeURIComponent(n.path);
+  }
+  box.appendChild(img);
+  if (n.description) { addText(box, ' ' + n.description); }
+  parent.appendChild(box);
+}
+
+function addStructured(parent, n, ctx) {
+  if (n === null || n === undefined) return;
+  if (typeof n === 'string') { addText(parent, n); return; }
+  if (Array.isArray(n)) { for (const c of n) addStructured(parent, c, ctx); return; }
+  if (n.tag === 'img') { addImage(parent, n, ctx); return; }
+  if (!TAGS.has(n.tag)) { addStructured(parent, n.content, ctx); return; }
+  const e = el(n.tag);
+  if (n.data) for (const k of Object.keys(n.data)) e.setAttribute('data-sc-' + k, n.data[k]);
+  if (n.lang) e.lang = n.lang;
+  if (n.title) e.title = n.title;
+  if (n.colSpan) e.colSpan = n.colSpan;
+  if (n.rowSpan) e.rowSpan = n.rowSpan;
+  if (n.open) e.open = true;
+  if (n.style) {
+    for (const [k, v] of Object.entries(n.style)) {
+      const val = typeof v === 'number' && k.startsWith('margin') ? v + 'em' : Array.isArray(v) ? v.join(' ') : v;
+      e.style[k] = val;
+    }
+  }
+  if (n.tag === 'a' && n.href) {
+    if (ctx.media) {
+      // 卡片里保留文字,应用内查词链接在 Anki 中无法使用
+      if (/^https?:/.test(n.href)) e.setAttribute('href', n.href);
+    } else {
+      e.setAttribute('data-href', n.href);
+    }
+  }
+  addStructured(e, n.content, ctx);
+  parent.appendChild(e);
+}
+
+/** 一本词典的一条释义 → DOM */
+function definition(g, media) {
+  const root = el('span');
+  const ctx = {dict: g.dict, media};
+  let list;
+  try { list = JSON.parse(g.glossary); } catch (e) { list = [g.glossary]; }
+  if (!Array.isArray(list)) list = [list];
+  const items = [];
+  for (const d of list) {
+    if (typeof d === 'string') items.push((p) => addText(p, d));
+    else if (Array.isArray(d)) continue;
+    else if (d.type === 'structured-content') items.push((p) => addStructured(p, d.content, ctx));
+    else if (d.type === 'image') items.push((p) => addImage(p, d, ctx));
+    else if (d.type === 'text') items.push((p) => addText(p, d.text));
+  }
+  if (items.length === 1) items[0](root);
+  else {
+    const ul = el('ul');
+    for (const f of items) { const li = el('li'); f(li); ul.appendChild(li); }
+    root.appendChild(ul);
+  }
+  return root;
+}
+
+const tagsOf = (g) => (g.dtags + ' ' + g.ttags).split(/[ \t\r\n]+/).filter(Boolean);
+
+/* ---------- 音调图(画法与 Yomitan 的 jj 图一致) ---------- */
+const SMALL = new Set('ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ');
+function morae(s) {
+  const out = [];
+  for (const c of s) { if (SMALL.has(c) && out.length) out[out.length - 1] += c; else out.push(c); }
+  return out;
+}
+function pattern(n, p) {
+  if (n < 1) return '';
+  if (p === 0) return 'L' + 'H'.repeat(n);
+  if (p === 1) return 'H' + 'L'.repeat(n);
+  return 'LH' + 'H'.repeat(p - 2) + 'L'.repeat(Math.max(0, n - p + 1));
+}
+function graph(reading, position) {
+  const m = morae(reading), patt = pattern(m.length, position);
+  const step = 35, margin = 16;
+  const width = Math.max(0, (Math.max(m.length, patt.length) - 1) * step + margin * 2);
+  let s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (width * 3 / 5) + 'px" height="45px" viewBox="0 0 ' + width + ' 75">';
+  const text = (x, size, t) => '<text x="' + x + '" y="67.5" style="font-size:' + size + 'px;font-family:sans-serif;fill:currentColor;">' + esc(t) + '</text>';
+  m.forEach((k, i) => {
+    const x = margin + i * step - 11;
+    if (k.length === 1) s += text(x, 20, k);
+    else s += text(x - 5, 20, k[0]) + text(x + 12, 14, k[1]);
+  });
+  let circles = '', prev = null;
+  for (let i = 0; i < patt.length; i++) {
+    const x = margin + i * step, y = patt[i] === 'H' ? 5 : 30;
+    circles += i >= m.length
+      ? '<circle r="4" cx="' + (x + 4) + '" cy="' + y + '" stroke="currentColor" stroke-width="2" fill="none"/>'
+      : '<circle r="5" cx="' + x + '" cy="' + y + '" style="opacity:1;fill:currentColor;"/>';
+    if (prev) {
+      const dy = prev[1] === y ? 0 : prev[1] < y ? 25 : -25;
+      s += '<path d="m ' + prev[0] + ',' + prev[1] + ' ' + step + ',' + dy + '" style="fill:none;stroke:currentColor;stroke-width:1.5;"/>';
+    }
+    prev = [x, y];
+  }
+  return s + circles + '</svg>';
+}
+
+const pitchList = (e) => e.pitches.map((p) => ({dict: p.dict, pos: [...new Set(p.pos)]})).filter((p) => p.pos.length);
+const freqText = (v) => v.d || String(v.v);
+const freqNumber = (v) => { const m = /\d+/.exec(v.d || ''); return m ? m[0] : String(v.v); };
+const readingOf = (e) => e.reading || e.expression;
+
+/* ---------- 制卡内容 ---------- */
+function ankiGlossary(entry, media, onlyFirst) {
+  const box = el('div', 'yomitan-glossary');
+  box.setAttribute('style', 'text-align: left;');
+  const ol = el('ol');
+  const used = new Set();
+  const list = onlyFirst ? entry.glossaries.slice(0, 1) : entry.glossaries;
+  for (const g of list) {
+    const li = el('li');
+    li.setAttribute('data-dictionary', g.dict);
+    li.appendChild(el('i', '', '(' + [...tagsOf(g), g.dict].join(', ') + ')'));
+    li.appendChild(document.createTextNode(' '));
+    li.appendChild(definition(g, media));
+    ol.appendChild(li);
+    used.add(g.dict);
+  }
+  box.appendChild(ol);
+  let css = '';
+  for (const d of used) if (styles[d]) css += flattenCss(styles[d], '.yomitan-glossary [data-dictionary="' + cssQuote(d) + '"]') + '\n';
+  if (css) box.appendChild(el('style', '', css));
+  return box.outerHTML;
+}
+
+function buildNote(entry, kana) {
+  const reading = readingOf(entry);
+  const word = kana ? reading : entry.expression;
+  const media = [];
+  const values = {};
+  values.expression = word;
+  values.reading = entry.reading && entry.reading !== word ? entry.reading : (kana ? '' : entry.reading);
+  values['furigana-plain'] = !kana && reading !== entry.expression ? entry.expression + '[' + reading + ']' : word;
+  values.glossary = ankiGlossary(entry, media, false);
+  values['glossary-first'] = ankiGlossary(entry, media, true);
+  const graphs = [], positions = [];
+  for (const p of pitchList(entry)) for (const n of p.pos) {
+    const g = graph(reading, n);
+    if (!graphs.includes(g)) { graphs.push(g); positions.push('[' + n + ']'); }
+  }
+  values['pitch-accent-graphs-jj'] = graphs.length > 1 ? '<ol>' + graphs.map((g) => '<li>' + g + '</li>').join('') + '</ol>' : graphs.join('');
+  values['pitch-accent-positions'] = positions.join(' ');
+  const freqs = {};
+  for (const f of entry.freqs) if (f.values.length) freqs[f.dict] = freqNumber(f.values[0]);
+  values.frequencies = entry.freqs.length
+    ? '<ul>' + entry.freqs.map((f) => '<li>' + esc(f.dict) + ': ' + esc(f.values.map(freqText).join(', ')) + '</li>').join('') + '</ul>'
+    : '';
+  return {kana, term: entry.expression, termReading: reading, values, freqs, media};
+}
+
+/* ---------- 界面 ---------- */
+function rubyWord(parent, e) {
+  const w = e.expression, r = e.reading;
+  if (!r || r === w) { parent.textContent = w; return; }
+  let a = 0, b = 0;
+  while (a < w.length && a < r.length && w[a] === r[a]) a++;
+  while (b < w.length - a && b < r.length - a && w[w.length - 1 - b] === r[r.length - 1 - b]) b++;
+  const base = w.slice(a, w.length - b), top = r.slice(a, r.length - b);
+  if (!base || !top) { a = 0; b = 0; }
+  if (a) addText(parent, w.slice(0, a));
+  const ruby = el('ruby');
+  addText(ruby, w.slice(a, w.length - b));
+  ruby.appendChild(el('rt', '', r.slice(a, r.length - b)));
+  parent.appendChild(ruby);
+  if (b) addText(parent, w.slice(w.length - b));
+}
+
+function button(cls, icon, title, fn) {
+  const b = el('button', 'icon ' + cls);
+  b.innerHTML = icon;
+  b.title = title;
+  b.addEventListener('click', () => fn(b));
+  return b;
+}
+
+function entryView(e, i) {
+  const box = el('div', 'entry');
+  box.id = 'e' + i;
+  const head = el('div', 'head');
+  const word = el('div', 'word');
+  word.lang = 'ja';
+  rubyWord(word, e);
+  head.appendChild(word);
+  head.appendChild(button('play', ICON.play, '发音', () => host() && host().play(e.expression, readingOf(e))));
+  const add = (kana) => (b) => {
+    if (b.classList.contains('busy') || b.classList.contains('done')) return;
+    b.classList.add('busy');
+    const note = buildNote(e, kana);
+    note.force = b.classList.contains('warn');
+    note.id = b.id;
+    host() && host().add(JSON.stringify(note));
+  };
+  const k = button('add-kana', ICON.plus, '以读音添加(注音牌组)', add(true));
+  k.id = 'k' + i;
+  head.appendChild(k);
+  const p = button('add-word', ICON.plus, '添加(单词牌组)', add(false));
+  p.id = 'w' + i;
+  head.appendChild(p);
+  box.appendChild(head);
+
+  const chips = el('div', 'chips');
+  if (e.process.length) chips.appendChild(el('span', 'chip rule', '« ' + e.process.join(' « ')));
+  for (const f of e.freqs) {
+    if (!f.values.length) continue;
+    const c = el('span', 'chip');
+    c.appendChild(el('b', '', f.dict));
+    c.appendChild(el('span', '', f.values.map(freqText).join(', ')));
+    chips.appendChild(c);
+  }
+  if (chips.childNodes.length) box.appendChild(chips);
+
+  for (const pt of pitchList(e)) {
+    const row = el('div', 'pitch');
+    row.appendChild(el('small', '', pt.dict));
+    for (const n of pt.pos) {
+      const s = el('span');
+      s.innerHTML = graph(readingOf(e), n) + ' <small>[' + n + ']</small>';
+      row.appendChild(s);
+    }
+    box.appendChild(row);
+  }
+
+  const groups = new Map();
+  for (const g of e.glossaries) {
+    if (!groups.has(g.dict)) groups.set(g.dict, []);
+    groups.get(g.dict).push(g);
+  }
+  for (const [dict, list] of groups) {
+    const d = el('details');
+    d.open = true;
+    d.appendChild(el('summary', '', dict));
+    const body = el('div', 'gloss');
+    body.setAttribute('data-dictionary', dict);
+    for (const g of list) {
+      const item = el('div');
+      for (const t of tagsOf(g)) item.appendChild(el('span', 'chip rule', t));
+      item.appendChild(definition(g, null));
+      body.appendChild(item);
+    }
+    d.appendChild(body);
+    box.appendChild(d);
+  }
+  return box;
+}
+
+function render(d) {
+  data = d;
+  styles = d.styles || {};
+  const s = document.documentElement.style;
+  s.setProperty('--bg', d.bg);
+  s.setProperty('--fg', d.fg);
+  s.setProperty('--text-color', d.fg);
+  s.setProperty('--background-color', d.bg);
+  s.setProperty('--accent', d.accent);
+  s.setProperty('--scale', d.scale);
+  let css = '';
+  for (const [name, text] of Object.entries(styles)) css += flattenCss(text, '.gloss[data-dictionary="' + cssQuote(name) + '"]') + '\n';
+  $('dictcss').textContent = css;
+
+  const tabs = $('tabs');
+  tabs.textContent = '';
+  tabs.style.display = 'flex';
+  $('q').style.display = 'none';
+  d.tabs.forEach((t, i) => {
+    const b = el('button', 'tab' + (i === d.active ? ' on' : ''), t);
+    b.addEventListener('click', () => { if (i !== d.active && host()) host().tab(i); });
+    tabs.appendChild(b);
+  });
+  const list = $('list');
+  list.textContent = '';
+  if (!d.entries.length) {
+    const m = el('div', '', d.message || '词典里没有找到词条,点放大镜改一下要查的词');
+    m.id = 'empty';
+    list.appendChild(m);
+  }
+  d.entries.forEach((e, i) => list.appendChild(entryView(e, i)));
+  window.scrollTo(0, 0);
+}
+
+/** kind: done 已添加 / dup 已存在 / fail 失败 */
+function status(id, kind, msg) {
+  const b = $(id);
+  if (b) {
+    b.classList.remove('busy', 'warn');
+    if (kind === 'done') { b.classList.add('done'); b.innerHTML = ICON.ok; }
+    if (kind === 'dup') b.classList.add('warn');
+  }
+  if (msg) toast(msg);
+}
+let timer = 0;
+function toast(msg) {
+  const m = $('msg');
+  m.textContent = msg;
+  m.style.display = 'block';
+  clearTimeout(timer);
+  timer = setTimeout(() => { m.style.display = 'none'; }, 3000);
+}
+
+$('close').innerHTML = ICON.close;
+$('edit').innerHTML = ICON.edit;
+$('cfg').innerHTML = ICON.cfg;
+$('close').addEventListener('click', () => host() && host().close());
+$('cfg').addEventListener('click', () => host() && host().settings());
+$('edit').addEventListener('click', () => {
+  const q = $('q');
+  if (q.style.display === 'block') { search(); return; }
+  q.style.display = 'block';
+  $('tabs').style.display = 'none';
+  q.value = data && data.tabs.length ? data.tabs[data.active] : (data ? data.selected : '');
+  host() && host().focus();
+  q.focus();
+});
+function search() {
+  const v = $('q').value.trim();
+  if (v && host()) host().search(v);
+}
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+document.addEventListener('click', (ev) => {
+  const a = ev.target.closest && ev.target.closest('a[data-href]');
+  if (!a) return;
+  ev.preventDefault();
+  const h = a.getAttribute('data-href');
+  if (h.startsWith('?')) {
+    const q = new URLSearchParams(h.slice(1)).get('query');
+    if (q && host()) host().search(q);
+  }
+});
+host() && host().ready();
+</script>
+</body>
+</html>

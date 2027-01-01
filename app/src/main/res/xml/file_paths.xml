@@ -2,4 +2,5 @@
 <paths>
     <files-path name="books" path="." />
     <cache-path name="share" path="share/" />
+    <cache-path name="yomi" path="yomi/" />
 </paths>

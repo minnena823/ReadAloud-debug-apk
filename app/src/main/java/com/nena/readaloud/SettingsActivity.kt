@@ -172,6 +172,11 @@ class SettingsActivity : AppCompatActivity() {
             render()
         })
         body.addView(row("消息通知设置", "›") { SettingsHub.openNotificationSettings(this) })
+        body.addView(switchRow("Yomitan 查词(划词时弹出词典)", Yomi.enabled(this)) { on ->
+            Yomi.setEnabled(this, on)
+            if (on && Yomi.dicts(this).isEmpty()) startActivity(Intent(this, YomiSettingsActivity::class.java))
+        })
+        body.addView(row("Yomitan 查词设置", "›") { startActivity(Intent(this, YomiSettingsActivity::class.java)) })
         body.addView(switchRow("锁屏模式开启", SettingsHub.lockMode(this)) { on ->
             if (on && !Settings.canDrawOverlays(this)) {
                 AlertDialog.Builder(this).setTitle("需要悬浮窗权限")
