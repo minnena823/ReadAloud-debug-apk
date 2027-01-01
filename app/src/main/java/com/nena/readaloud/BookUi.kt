@@ -70,7 +70,10 @@ object BookUi {
      */
     private fun fitTile(ctx: Context, card: View, tile: TextView, inset: Int, title: String) {
         val em = tile.textSize
-        val boxW = (ctx.resources.displayMetrics.widthPixels - ctx.dp(24)) / 3 - ctx.dp(16) - inset * 2
+        // 卡片有固定尺寸时(书籍信息页)按实际尺寸排;书架格子宽度是自适应的,按三列推算
+        val size = card.layoutParams ?: return run { tile.text = title }
+        val cardW = if (size.width > 0) size.width else (ctx.resources.displayMetrics.widthPixels - ctx.dp(24)) / 3 - ctx.dp(16)
+        val boxW = cardW - inset * 2
         val n = ((boxW - ctx.dp(14) - 2) / em).toInt().coerceAtLeast(1)
         val pad = ((boxW - n * em - 2) / 2f).toInt().coerceAtLeast(0)
         val top = ctx.dp(9)
@@ -84,7 +87,7 @@ object BookUi {
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
         val l = tile.layout ?: return
-        val room = card.layoutParams.height - inset * 2 - top - ctx.dp(31)
+        val room = size.height - inset * 2 - top - ctx.dp(31)
         var lines = 0
         while (lines < l.lineCount && l.getLineBottom(lines) <= room) lines++
         tile.maxLines = lines.coerceAtLeast(1)

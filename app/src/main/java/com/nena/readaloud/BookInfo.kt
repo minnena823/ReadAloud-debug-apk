@@ -140,8 +140,9 @@ class BookInfo(
         card.addView(tile, android.widget.FrameLayout.LayoutParams(-1, -1))
         card.addView(cover, android.widget.FrameLayout.LayoutParams(-1, -1))
         card.addView(mosaic, android.widget.FrameLayout.LayoutParams(-1, -1))
-        BookUi.bindBook(act, card, tile, cover, mosaic, b, true)
+        // 先放进布局拿到尺寸,再填封面:预览字要按卡片高度算行数
         head.addView(card, LinearLayout.LayoutParams(act.dp(112), act.dp(158)))
+        BookUi.bindBook(act, card, tile, cover, mosaic, b, true)
         if (editing) {
             val r = LinearLayout(act)
             r.gravity = Gravity.CENTER
