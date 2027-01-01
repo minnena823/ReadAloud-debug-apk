@@ -4,7 +4,6 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Typeface
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -1453,10 +1452,6 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             Prefs.overlay = true
-            // 没有通知权限时,顶部只会剩系统自己画的提示
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 21)
         } else {
             Prefs.overlay = false
         }

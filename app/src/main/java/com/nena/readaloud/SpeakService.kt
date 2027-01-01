@@ -45,8 +45,6 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
         const val A_FAV = "fav"
         const val A_MODE = "mode"
         const val A_OVERLAY = "overlay"
-        const val A_OVERLAY_OFF = "overlay_off"
-        private const val CH_OVERLAY = "overlay_logo"
         const val A_PLAYLIST = "playlist"
         var instance: SpeakService? = null
     }
@@ -138,9 +136,6 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             ch.setShowBadge(false)
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
-            val chOv = NotificationChannel(CH_OVERLAY, "悬浮窗", NotificationManager.IMPORTANCE_LOW)
-            chOv.setShowBadge(false)
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(chOv)
             val chMin = NotificationChannel(CH_MIN, "朗读(不在状态栏显示图标)", NotificationManager.IMPORTANCE_MIN)
             chMin.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             chMin.setShowBadge(false)
@@ -246,10 +241,6 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             }
             A_STOP -> stopAll()
             A_OVERLAY -> setOverlay(Prefs.overlay)
-            A_OVERLAY_OFF -> {
-                Prefs.overlay = false
-                setOverlay(false)
-            }
             A_PLAYLIST -> startPlaylist(
                 intent?.getStringArrayExtra("ids")?.toList() ?: emptyList(), intent?.getIntExtra("start", 0) ?: 0
             )
@@ -364,22 +355,6 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         updateSession()
-        // 悬浮窗开着但没在朗读时,发一条普通通知,让顶部显示本应用的黑白图标
-        if (overlayShown && !playing) {
-            val n = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH_OVERLAY) else Notification.Builder(this)
-            n.setSmallIcon(R.drawable.ic_stat_vleaf)
-                .setColor(0xFF1B1B1B.toInt())
-                .setContentTitle("悬浮窗已开启")
-                .setContentText(book?.title ?: "书叶集")
-                .setContentIntent(open)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setShowWhen(false)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-            if (book != null) n.addAction(action(R.drawable.ic_play, "播放", A_TOGGLE, 2))
-            n.addAction(action(R.drawable.ic_close, "关闭悬浮窗", A_OVERLAY_OFF, 6))
-            return n.build()
-        }
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, if (SettingsHub.statusIcon(this)) CH else CH_MIN) else Notification.Builder(this)
         val fav = book?.favorite == true
         val bar = SettingsHub.notifBar(this)
@@ -388,7 +363,7 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             .setContentTitle(book?.title ?: "朗读")
             .setContentText(if (showAuthor()) (book?.author ?: "") else "")
             .setContentIntent(open)
-            .setOngoing(playing || overlayShown)
+            .setOngoing(playing)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -1148,10 +1123,9 @@ class SpeakService : Service(), TextToSpeech.OnInitListener {
             if (overlay == null) overlay = Overlay(this)
             overlay?.show()
             overlay?.refresh()
-            updateNotif()
         } else {
             overlay?.hide()
-            if (!playing && listener == null) stopAll() else updateNotif()
+            if (!playing && listener == null) stopAll()
         }
         return true
     }
